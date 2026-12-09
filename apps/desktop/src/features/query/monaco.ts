@@ -1,5 +1,7 @@
 import { engineKeywords } from "@gideondb/dialects";
 import * as monaco from "monaco-editor/editor/editor.api.js";
+import "monaco-editor/editor/contrib/clipboard/browser/clipboard.js";
+import "monaco-editor/editor/contrib/find/browser/findController.js";
 import "monaco-editor/editor/contrib/suggest/browser/suggestController.js";
 import editorWorker from "monaco-editor/editor/editor.worker?worker";
 import "../../../node_modules/monaco-editor/min/vs/editor/editor.main.css";
@@ -51,6 +53,7 @@ export function ensureMonaco(): typeof monaco {
         [/'/, "string", "@string"],
         [/\$[A-Za-z0-9_]*\$/, "string", "@dollar"],
         [/"/, "identifier", "@quoted"],
+        [/`/, "identifier", "@backtick"],
         [/\d+(?:\.\d+)?/, "number"],
         [/[A-Za-z_][\w$]*/, { cases: { "@keywords": "keyword", "@default": "identifier" } }],
       ],
@@ -72,11 +75,16 @@ export function ensureMonaco(): typeof monaco {
         [/"/, "identifier", "@pop"],
         [/./, "identifier"],
       ],
+      backtick: [
+        [/``/, "identifier"],
+        [/`/, "identifier", "@pop"],
+        [/./, "identifier"],
+      ],
     },
   });
 
   monaco.languages.registerCompletionItemProvider("sql", {
-    triggerCharacters: [".", " ", '"', "["],
+    triggerCharacters: [".", " ", '"', "[", "`"],
     async provideCompletionItems(model, position, _, token) {
       const context = modelContexts.get(model);
       if (!context) return { suggestions: [] };

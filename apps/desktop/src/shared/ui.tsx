@@ -2,7 +2,6 @@ import type { Engine } from "@gideondb/contracts";
 import { engineProfiles } from "@gideondb/dialects";
 import { Loader2 } from "lucide-react";
 import { useEffect, type ButtonHTMLAttributes, type ReactNode } from "react";
-import markUrl from "../assets/mark.png";
 
 type ButtonVariant = "primary" | "secondary" | "ghost" | "danger";
 
@@ -81,10 +80,6 @@ export function Banner({ tone, children }: { tone: "ok" | "error" | "info"; chil
       {children}
     </div>
   );
-}
-
-export function Mark({ size = 32 }: { size?: number }) {
-  return <img className="mark" src={markUrl} width={size} height={size} alt="" />;
 }
 
 export function EngineBadge({ engine }: { engine: Engine }) {

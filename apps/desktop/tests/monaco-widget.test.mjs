@@ -115,6 +115,8 @@ test("SqlEditor: sugestões reais do Monaco em Chromium local, sem backend", {
       include: [
         "react", "react-dom", "react-dom/client", "react/jsx-dev-runtime",
         "monaco-editor/editor/editor.api.js",
+        "monaco-editor/editor/contrib/clipboard/browser/clipboard.js",
+        "monaco-editor/editor/contrib/find/browser/findController.js",
         "monaco-editor/editor/contrib/suggest/browser/suggestController.js",
       ],
     },

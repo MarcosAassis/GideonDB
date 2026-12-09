@@ -1,7 +1,20 @@
 import type { Catalog, Engine } from "@gideondb/contracts";
-import { useLayoutEffect, useMemo, useRef } from "react";
+import { useImperativeHandle, useLayoutEffect, useMemo, useRef, type Ref } from "react";
+import type { SqlEditCommand } from "../../app/menuCommands";
 import type { CatalogScope } from "./catalogScope";
 import { currentEditorTheme, ensureMonaco, setEditorContext, type SqlCodeEditor } from "./monaco";
+
+export interface SqlEditorHandle {
+  run: (command: SqlEditCommand) => void;
+}
+
+const editorCommands = {
+  undo: "undo", redo: "redo",
+  cut: "editor.action.clipboardCutAction",
+  copy: "editor.action.clipboardCopyAction",
+  paste: "editor.action.clipboardPasteAction",
+  find: "actions.find", replace: "editor.action.startFindReplaceAction",
+};
 
 export function SqlEditor({
   value,
@@ -11,6 +24,7 @@ export function SqlEditor({
   database,
   catalog,
   catalogScope,
+  ref,
 }: {
   value: string;
   onChange: (sql: string) => void;
@@ -19,6 +33,7 @@ export function SqlEditor({
   database: string | null;
   catalog: Catalog | null;
   catalogScope?: CatalogScope;
+  ref?: Ref<SqlEditorHandle>;
 }) {
   const host = useRef<HTMLDivElement>(null);
   const instance = useRef<SqlCodeEditor>(null);
@@ -27,6 +42,17 @@ export function SqlEditor({
   const onRunRef = useRef(onRun);
   onChangeRef.current = onChange;
   onRunRef.current = onRun;
+
+  useImperativeHandle(ref, () => ({
+    run(command) {
+      const editor = instance.current;
+      const model = editor?.getModel();
+      if (!editor || !model) return;
+      editor.focus();
+      if (command === "select-all") editor.setSelection(model.getFullModelRange());
+      else editor.trigger("gideon-menu", editorCommands[command], null);
+    },
+  }), []);
 
   useLayoutEffect(() => {
     const node = host.current;
