@@ -145,6 +145,19 @@ impl DriverHost {
         }
 
         let mut command = Command::new(&self.node);
+        #[cfg(windows)]
+        {
+            use std::path::{Component, Prefix};
+            if matches!(
+                self.script.components().next(),
+                Some(Component::Prefix(prefix))
+                    if matches!(prefix.kind(), Prefix::VerbatimDisk(_) | Prefix::VerbatimUNC(_, _) | Prefix::Verbatim(_))
+            ) {
+                // Tauri resolve os recursos com caminhos \\?\. O realpath do
+                // carregador de entrada do Node pode tentar acessar "C:" como arquivo.
+                command.arg("--preserve-symlinks-main");
+            }
+        }
         command.arg(&self.script).env("NODE_NO_WARNINGS", "1");
         Ok(command)
     }
@@ -326,6 +339,33 @@ mod tests {
     use std::sync::mpsc::{Receiver, TryRecvError};
 
     const TIMEOUT: Duration = Duration::from_secs(5);
+
+    #[cfg(windows)]
+    #[test]
+    fn node_command_keeps_windows_verbatim_entry_point() {
+        let directory = tempfile::tempdir().unwrap();
+        let script = directory.path().join("index.js");
+        fs::write(&script, "").unwrap();
+        let verbatim = script.canonicalize().unwrap();
+        assert!(verbatim.to_string_lossy().starts_with(r"\\?\"));
+
+        for (path, expected_first_arg) in [
+            (script.as_path(), script.as_os_str()),
+            (
+                verbatim.as_path(),
+                std::ffi::OsStr::new("--preserve-symlinks-main"),
+            ),
+        ] {
+            let host = DriverHost {
+                script: path.to_path_buf(),
+                ..DriverHost::new(None)
+            };
+            let command = host.node_command().unwrap();
+            let args = command.get_args().collect::<Vec<_>>();
+            assert_eq!(args.first(), Some(&expected_first_arg));
+            assert_eq!(args.last(), Some(&path.as_os_str()));
+        }
+    }
 
     fn pending(requests: &HostRequests, id: &str) -> Receiver<String> {
         let (tx, rx) = mpsc::channel();

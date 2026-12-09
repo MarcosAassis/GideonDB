@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { cp, mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, join, resolve } from "node:path";
+import { basename, join, resolve, toNamespacedPath } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
@@ -98,17 +98,24 @@ async function verify(payload) {
     if (oracle.error) throw oracle.error;
     if (oracle.status !== 0) throw new Error(`Falha ao carregar o driver Oracle: ${oracle.stderr}`);
 
-    const ping = spawnSync(node, [join(payload, "dist/index.js")], {
-      ...options,
-      input: `${JSON.stringify({ id: "installer", method: "ping", params: {} })}\n`,
-    });
-    if (ping.error) throw ping.error;
-    if (ping.status !== 0) throw new Error(`O host empacotado não iniciou: ${ping.stderr}`);
-    const reply = JSON.parse(ping.stdout);
-    if (reply.id !== "installer" || reply.ok !== true || reply.result?.pong !== true) {
-      throw new Error(`Resposta inesperada do payload: ${ping.stdout}`);
+    const entry = join(payload, "dist/index.js");
+    // O build deve verificar também o caminho estendido usado pelo Tauri instalado.
+    for (const [label, args] of [
+      ["normal", [entry]],
+      ["estendido", ["--preserve-symlinks-main", toNamespacedPath(entry)]],
+    ]) {
+      const ping = spawnSync(node, args, {
+        ...options,
+        input: `${JSON.stringify({ id: "installer", method: "ping", params: {} })}\n`,
+      });
+      if (ping.error) throw ping.error;
+      if (ping.status !== 0) throw new Error(`O host empacotado não iniciou com caminho ${label}: ${ping.stderr}`);
+      const reply = JSON.parse(ping.stdout);
+      if (reply.id !== "installer" || reply.ok !== true || reply.result?.pong !== true) {
+        throw new Error(`Resposta inesperada do payload (${label}): ${ping.stdout}`);
+      }
     }
-    console.log(`Host empacotado: Node ${nodeVersion} ${process.arch}; ping ${JSON.stringify(reply)} (PATH vazio).`);
+    console.log(`Host empacotado: Node ${nodeVersion} ${process.arch}; ping OK com caminhos normal e estendido (PATH vazio).`);
   } finally {
     await rm(cwd, recursiveRemove);
   }
