@@ -218,6 +218,16 @@ button:disabled { cursor: not-allowed; }
   font-size: 12px;
   background: var(--bg-sunken);
 }
+.statusbar-update {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: 0;
+  background: transparent;
+  color: var(--info);
+  font: inherit;
+}
+.statusbar-update:hover { text-decoration: underline; }
 
 .brand {
   display: flex;
@@ -580,6 +590,7 @@ button:disabled { cursor: not-allowed; }
 .facts dd { margin: 2px 0 0; overflow-wrap: anywhere; }
 .settings h2 { margin: 22px 0 10px; font-size: 15px; }
 .settings-form { display: grid; gap: 14px; justify-items: start; }
+.update-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .banner {
   border: 1px solid var(--line);
   border-radius: 8px;

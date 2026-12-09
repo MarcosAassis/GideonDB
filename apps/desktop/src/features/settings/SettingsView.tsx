@@ -2,6 +2,7 @@ import type { AppPaths, AppSettings, ThemePreference } from "@gideondb/contracts
 import { useEffect, useState } from "react";
 import { api, errorMessage } from "../../app/api";
 import { useToast } from "../../app/toast";
+import { updateStatus, type AppUpdate } from "../../app/updates";
 import { Banner, Button, Field } from "../../shared/ui";
 
 const THEMES: Array<{ id: ThemePreference; label: string; hint: string }> = [
@@ -13,9 +14,11 @@ const THEMES: Array<{ id: ThemePreference; label: string; hint: string }> = [
 export function SettingsView({
   settings,
   onChange,
+  updates,
 }: {
   settings: AppSettings;
   onChange: (settings: AppSettings) => void;
+  updates: AppUpdate;
 }) {
   const pushToast = useToast();
   const [paths, setPaths] = useState<AppPaths | null>(null);
@@ -51,6 +54,24 @@ export function SettingsView({
           <h1>Configurações</h1>
         </div>
       </header>
+
+      {updates.enabled ? (
+        <section aria-labelledby="updates-heading">
+          <h2 id="updates-heading">Atualizações</h2>
+          {updates.installedVersion ? <p className="prose">Versão instalada: {updates.installedVersion}</p> : null}
+          <p className="prose" role="status">{updateStatus(updates.state)}</p>
+          <div className="update-actions">
+            <Button disabled={updates.busy} onClick={() => void updates.checkForUpdate(true)}>
+              Verificar atualizações
+            </Button>
+            {updates.canInstall ? (
+              <Button variant="primary" onClick={() => void updates.installUpdate()}>
+                {updates.state.phase === "install-error" ? "Tentar instalar novamente" : "Instalar atualização"}
+              </Button>
+            ) : null}
+          </div>
+        </section>
+      ) : null}
 
       <h2>Tema</h2>
       <div className="theme-picker">

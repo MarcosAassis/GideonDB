@@ -35,5 +35,13 @@
       "icons/icon.icns",
       "icons/icon.ico"
     ]
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDBFNTIyQjMwQTlFRTczODEKUldTQmMrNnBNQ3RTRHV6TDdPSWRHdnd6M2NoUnYzczZ0Mm5kM0hlQU1rQkw5QlJaczY3MkFhMzEK",
+      "endpoints": [
+        "https://github.com/MarcosAassis/GideonDB/releases/latest/download/latest.json"
+      ]
+    }
   }
 }

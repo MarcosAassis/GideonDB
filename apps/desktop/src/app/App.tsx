@@ -1,5 +1,5 @@
 import type { AppSettings, ThemePreference } from "@gideondb/contracts";
-import { Database, FileCode2, History, Monitor, Moon, PanelLeftClose, Settings, Star, Sun } from "lucide-react";
+import { Database, Download, FileCode2, History, Monitor, Moon, PanelLeftClose, Settings, Star, Sun } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ConnectionsView } from "../features/connections/ConnectionsView";
 import { FavoritesView } from "../features/favorites/FavoritesView";
@@ -9,6 +9,7 @@ import { SettingsView } from "../features/settings/SettingsView";
 import { Mark } from "../shared/ui";
 import { api, errorMessage } from "./api";
 import { ToastProvider, useToast } from "./toast";
+import { updateStatus, useAppUpdate } from "./updates";
 
 type Section = "connections" | "history" | "favorites" | "scripts" | "settings";
 
@@ -51,6 +52,7 @@ function applyTheme(theme: ThemePreference) {
 
 function Shell() {
   const pushToast = useToast();
+  const updates = useAppUpdate();
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [bootError, setBootError] = useState<string | null>(null);
   const [section, setSection] = useState<Section>("connections");
@@ -299,6 +301,7 @@ function Shell() {
         ) : section === "settings" ? (
           <SettingsView
             settings={settings}
+            updates={updates}
             onChange={(next) => {
               setSettings(next);
               widthRef.current = next.sidebarWidth;
@@ -309,6 +312,18 @@ function Shell() {
       </main>
       <footer className="statusbar">
         <span>GideonDB</span>
+        {updates.state.phase === "available" ? (
+          <button type="button" className="statusbar-update" onClick={() => void updates.installUpdate()}>
+            <Download size={13} aria-hidden="true" />
+            {updateStatus(updates.state)}
+          </button>
+        ) : updates.state.phase === "install-error" ? (
+          <button type="button" className="statusbar-update" onClick={() => setSection("settings")}>
+            Falha na atualização
+          </button>
+        ) : updates.state.phase === "downloading" || updates.state.phase === "installing" ? (
+          <span role="status">{updateStatus(updates.state)}</span>
+        ) : null}
         <span>{status}</span>
       </footer>
     </div>

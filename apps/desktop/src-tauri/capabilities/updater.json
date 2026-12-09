@@ -1,0 +1,7 @@
+{
+  "identifier": "gideondb-updater",
+  "description": "Consulta e instalação de atualizações na janela principal",
+  "windows": ["main"],
+  "platforms": ["windows"],
+  "permissions": ["updater:allow-check", "updater:allow-download-and-install"]
+}

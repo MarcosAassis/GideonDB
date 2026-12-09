@@ -15,6 +15,7 @@
     "dev": "corepack pnpm --filter @gideondb/desktop dev",
     "test": "corepack pnpm --filter @gideondb/desktop test && corepack pnpm --filter @gideondb/driver-host test && node scripts/with-cargo.mjs cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml",
     "build": "corepack pnpm --filter @gideondb/desktop build",
+    "build:release": "corepack pnpm --filter @gideondb/desktop build:release && node scripts/prepare-release.mjs",
     "installer:root": "node scripts/copy-installer-to-root.mjs"
   }
 }

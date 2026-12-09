@@ -10,10 +10,11 @@ Cliente SQL desktop para Windows, com suporte a **PostgreSQL, Oracle Database e 
 - **Resultados:** carregamento em páginas, grade virtualizada, filtro local, cópia de células e exportação para Excel, CSV ou JSON.
 - **Histórico e scripts:** registre consultas, favorite scripts e reabra consultas do SQL Server no banco salvo, quando registrado.
 - **Atalhos e visual:** `F5` executa, `Ctrl+Espaço` abre sugestões e `Ctrl+R` alterna a grade. A divisória entre editor e resultados é redimensionável. Temas claro, escuro e do sistema.
+- **Atualizações:** o instalador de release verifica novas versões em segundo plano ao abrir. Você também pode verificar em **Configurações → Atualizações**. O app só instala depois da sua confirmação.
 
 ## Instalação no Windows
 
-Execute o instalador `GideonDB_0.1.0_x64-setup.exe` em Windows 10 ou 11 com [WebView2](https://developer.microsoft.com/microsoft-edge/webview2/). O pacote inclui o Node e os drivers; não é necessário instalar o Node separadamente. O instalador gerado localmente não é assinado.
+Baixe o instalador de [Releases](https://github.com/MarcosAassis/GideonDB/releases) e execute-o em Windows 10 ou 11 com [WebView2](https://developer.microsoft.com/microsoft-edge/webview2/). O pacote inclui o Node e os drivers; não é necessário instalar o Node separadamente. A assinatura de atualização do Tauri é independente da assinatura de código do Windows (Authenticode).
 
 A instalação não inclui perfis, senhas, histórico nem dados dos bancos. No mesmo perfil do Windows, o aplicativo reaproveita os dados locais que já existirem. Em um perfil novo, cadastre uma conexão, selecione **Testar conexão** e, se o teste passar, clique em **Conectar**.
 
@@ -35,12 +36,30 @@ Para a integração real do SQL Server, prepare uma instância descartável em `
 
 ### Gerar e publicar o instalador
 
+Para gerar o instalador de teste local, sem a assinatura de atualização:
+
 ```powershell
 corepack pnpm build
 corepack pnpm installer:root
 ```
 
-O build gera um pacote NSIS em `apps/desktop/src-tauri/target/release/bundle/nsis/`. O segundo comando copia o pacote para a raiz, sem remover o original. O Git acompanha o código e os lockfiles; o instalador, as dependências, os builds e os arquivos locais ficam fora dos commits. Para distribuir o `.exe`, anexe-o a uma versão em **Releases** no GitHub.
+O build gera um pacote NSIS em `apps/desktop/src-tauri/target/release/bundle/nsis/`. O segundo comando copia o pacote para a raiz.
+
+Para uma release, use a chave privada que corresponde à chave pública de `tauri.conf.json`. Defina `TAURI_SIGNING_PRIVATE_KEY` (caminho ou conteúdo da chave) e `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`. No computador em que a chave foi criada, o exemplo abaixo carrega a senha protegida pelo Windows:
+
+```powershell
+$signing = Join-Path $env:LOCALAPPDATA 'GideonDB\updater-signing'
+$env:TAURI_SIGNING_PRIVATE_KEY = Join-Path $signing 'gideondb.key'
+$password = Import-Clixml -LiteralPath (Join-Path $signing 'password.clixml')
+$env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = [System.Net.NetworkCredential]::new('', $password).Password
+try {
+    corepack pnpm build:release
+} finally {
+    Remove-Item Env:TAURI_SIGNING_PRIVATE_KEY, Env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD
+}
+```
+
+O comando gera o `.exe`, o `.exe.sig` e o `latest.json` em `apps/desktop/src-tauri/target/gideondb-release/v<versão>/`. Depois de enviar ao GitHub o commit correspondente ao build, crie a tag `v<versão>` nesse commit e publique **os três arquivos juntos** como a última release estável em [GitHub Releases](https://github.com/MarcosAassis/GideonDB/releases). Em cada release futura, incremente a versão em `apps/desktop/src-tauri/tauri.conf.json` e assine com **a mesma chave**. Guarde um backup seguro da chave privada e da senha fora do repositório: a cópia da senha protegida pelo Windows não pode ser aberta em outra conta ou máquina.
 
 ## Arquitetura e dados locais
 
