@@ -103,11 +103,11 @@ function factsFor(connection: Connection): Array<{ label: string; value: string 
     { label: "Host", value: connection.host },
     { label: "Porta", value: String(connection.port) },
   ];
-  if (connection.engine === "postgres") {
+  if (connection.engine === "postgres" || connection.engine === "mysql") {
     facts.push(
       { label: "Database", value: connection.databaseName || "—" },
-      { label: "Schema", value: connection.schemaName || "—" },
-      { label: "SSL", value: SSL_LABEL[connection.sslMode ?? "disable"] ?? "—" },
+      ...(connection.engine === "postgres" ? [{ label: "Schema", value: connection.schemaName || "—" }] : []),
+      { label: "SSL", value: SSL_LABEL[connection.sslMode ?? (connection.engine === "mysql" ? "verify-full" : "disable")] ?? "—" },
     );
   }
   if (connection.engine === "oracle") {

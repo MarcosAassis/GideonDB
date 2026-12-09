@@ -1,4 +1,4 @@
-import type { SslMode } from "@gideondb/contracts";
+import type { Engine, SslMode } from "@gideondb/contracts";
 import { DriverError } from "./types.js";
 
 export interface PostgresConfig {
@@ -64,9 +64,26 @@ export function parsePostgresConfig(value: unknown): PostgresConfig {
   };
 }
 
-export function readEngine(params: unknown): "postgres" | "oracle" | "sqlserver" {
+export type MysqlConfig = PostgresConfig;
+
+export function parseMysqlConfig(value: unknown): MysqlConfig {
+  const raw = asRecord(value, "Configuração do MySQL ausente.");
+  return {
+    host: requiredString(raw.host, "Informe o host."),
+    port: requiredPort(raw.port),
+    database: typeof raw.database === "string" ? raw.database.trim() : "",
+    username: requiredString(raw.username, "Informe o usuário."),
+    password: typeof raw.password === "string" ? raw.password : "",
+    sslMode: parseSslMode(raw.sslMode),
+    connectTimeoutMs: requiredTimeout(raw.connectTimeoutMs, "Timeout de conexão"),
+    statementTimeoutMs: requiredTimeout(raw.statementTimeoutMs, "Timeout de comando"),
+    readOnly: raw.readOnly === true,
+  };
+}
+
+export function readEngine(params: unknown): Engine {
   const raw = asRecord(params, "Parâmetros ausentes.");
-  if (raw.engine === "postgres" || raw.engine === "oracle" || raw.engine === "sqlserver") {
+  if (raw.engine === "postgres" || raw.engine === "oracle" || raw.engine === "sqlserver" || raw.engine === "mysql") {
     return raw.engine;
   }
   throw new DriverError("INVALID_CONFIG", "Banco desconhecido.");

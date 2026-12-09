@@ -1,6 +1,7 @@
 const DESTRUCTIVE = new Set([
   "drop", "delete", "truncate", "alter", "update", "merge", "exec", "execute", "call",
 ]);
+const MYSQL_WRITES = new Set(["insert", "replace", "rename", "load"]);
 
 const IDENTIFIER = Symbol("identifier");
 const LITERAL = Symbol("literal");
@@ -8,12 +9,13 @@ type Token = string | typeof IDENTIFIER | typeof LITERAL;
 type NextToken = () => Token | undefined;
 
 /** Identifica a operação principal para o diálogo de confirmação da interface. */
-export function destructiveKeyword(sql: string): string | null {
-  const tokens = sqlTokens(sql);
+export function destructiveKeyword(sql: string, engine?: string): string | null {
+  const mysql = engine === "mysql";
+  const tokens = sqlTokens(sql, mysql);
   const next = () => tokens.next().value;
   const first = next();
   const word = first === "with" ? afterCtes(next) : first;
-  return typeof word === "string" && DESTRUCTIVE.has(word) ? word.toUpperCase() : null;
+  return typeof word === "string" && (DESTRUCTIVE.has(word) || (mysql && MYSQL_WRITES.has(word))) ? word.toUpperCase() : null;
 }
 
 function afterCtes(next: NextToken): Token | undefined {
@@ -60,7 +62,7 @@ const DOLLAR_QUOTE = /\$(?:[\p{L}_][\p{L}\p{M}\p{N}_]*)?\$/uy;
 const ORACLE_QUOTE = /n?q'([^\s])/iyu;
 const ORACLE_CLOSE = new Map([["[", "]"], ["{", "}"], ["(", ")"], ["<", ">"]]);
 
-function* sqlTokens(sql: string): Generator<Token, undefined> {
+function* sqlTokens(sql: string, mysql: boolean): Generator<Token, undefined> {
   let index = 0;
   while (index < sql.length) {
     const current = sql[index];
@@ -69,8 +71,9 @@ function* sqlTokens(sql: string): Generator<Token, undefined> {
       index += 1;
       continue;
     }
-    if (current === "-" && next === "-") {
-      index += 2;
+    if ((mysql && current === "#") ||
+        (current === "-" && next === "-" && (!mysql || /[\u0000-\u0020\u007f]/.test(sql[index + 2] ?? "")))) {
+      index += current === "#" ? 1 : 2;
       while (index < sql.length && sql[index] !== "\n" && sql[index] !== "\r") {
         index += 1;
       }
@@ -80,7 +83,7 @@ function* sqlTokens(sql: string): Generator<Token, undefined> {
       let depth = 1;
       index += 2;
       while (index < sql.length && depth > 0) {
-        if (sql.startsWith("/*", index)) {
+        if (!mysql && sql.startsWith("/*", index)) {
           depth += 1;
           index += 2;
         } else if (sql.startsWith("*/", index)) {
@@ -95,8 +98,8 @@ function* sqlTokens(sql: string): Generator<Token, undefined> {
 
     DOLLAR_QUOTE.lastIndex = index;
     ORACLE_QUOTE.lastIndex = index;
-    const dollar = current === "$" ? DOLLAR_QUOTE.exec(sql)?.[0] : undefined;
-    const delimiter = ORACLE_QUOTE.exec(sql)?.[1];
+    const dollar = !mysql && current === "$" ? DOLLAR_QUOTE.exec(sql)?.[0] : undefined;
+    const delimiter = mysql ? undefined : ORACLE_QUOTE.exec(sql)?.[1];
     const endMarker = dollar ?? (delimiter && `${ORACLE_CLOSE.get(delimiter) ?? delimiter}'`);
     if (endMarker) {
       const start = dollar ? DOLLAR_QUOTE.lastIndex : ORACLE_QUOTE.lastIndex;
@@ -107,12 +110,12 @@ function* sqlTokens(sql: string): Generator<Token, undefined> {
       continue;
     }
 
-    const escapeString = (current === "e" || current === "E") && next === "'";
-    if (current === "'" || current === '"' || current === "[" || escapeString) {
+    const escapeString = !mysql && (current === "e" || current === "E") && next === "'";
+    if (current === "'" || current === '"' || (mysql ? current === "`" : current === "[") || escapeString) {
       const endQuote = current === "[" ? "]" : escapeString ? "'" : current;
-      index = afterQuote(sql, index + (escapeString ? 2 : 1), endQuote, escapeString);
+      index = afterQuote(sql, index + (escapeString ? 2 : 1), endQuote, escapeString || (mysql && endQuote !== "`"));
       if (index === -1) return;
-      yield endQuote === "'" ? LITERAL : IDENTIFIER;
+      yield endQuote === "'" || (mysql && endQuote === '"') ? LITERAL : IDENTIFIER;
       continue;
     }
 

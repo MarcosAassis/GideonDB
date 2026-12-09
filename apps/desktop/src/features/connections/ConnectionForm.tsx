@@ -154,18 +154,20 @@ export function ConnectionForm({ title, initial, groups, onCancel, onSaved }: Co
           />
         </Field>
 
-        {form.engine === "postgres" ? (
+        {form.engine === "postgres" || form.engine === "mysql" ? (
           <>
-            <Field label="Database" error={errors.databaseName}>
+            <Field label="Database" error={errors.databaseName} hint={form.engine === "mysql" ? "Opcional. Sem database padrão, use banco.tabela nas consultas." : undefined}>
               <input
                 id="databaseName"
                 value={form.databaseName}
                 onChange={(event) => update("databaseName", event.target.value)}
               />
             </Field>
-            <Field label="Schema padrão" hint="Opcional. O padrão comum é public.">
-              <input value={form.schemaName} onChange={(event) => update("schemaName", event.target.value)} />
-            </Field>
+            {form.engine === "postgres" ? (
+              <Field label="Schema padrão" hint="Opcional. O padrão comum é public.">
+                <input value={form.schemaName} onChange={(event) => update("schemaName", event.target.value)} />
+              </Field>
+            ) : null}
             <Field label="SSL">
               <select value={form.sslMode} onChange={(event) => update("sslMode", event.target.value as FormState["sslMode"])}>
                 <option value="disable">Desativado</option>

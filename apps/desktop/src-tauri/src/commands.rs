@@ -620,8 +620,8 @@ pub fn write_export_file(path: String, contents_base64: String) -> Result<(), Ap
         .and_then(|value| value.to_str())
         .unwrap_or("")
         .to_ascii_lowercase();
-    if extension != "xlsx" && extension != "csv" && extension != "json" {
-        return Err(AppError::message("Salve como Excel, CSV ou JSON."));
+    if !matches!(extension.as_str(), "xlsx" | "csv" | "json" | "md" | "xml") {
+        return Err(AppError::message("Salve como CSV, Excel, JSON, Markdown ou XML."));
     }
     if let Some(parent) = target.parent() {
         if !parent.as_os_str().is_empty() && !parent.exists() {
@@ -646,7 +646,20 @@ pub async fn ping_driver_host(state: State<'_, AppState>) -> Result<bool, AppErr
 
 #[cfg(test)]
 mod tests {
-    use super::sql_server_database;
+    use super::{sql_server_database, write_export_file};
+
+    #[test]
+    fn exportacao_grava_os_cinco_formatos_em_arquivo_local() {
+        let directory = tempfile::tempdir().unwrap();
+        for extension in ["csv", "xlsx", "json", "md", "xml"] {
+            let path = directory.path().join(format!("resultado.{extension}"));
+            write_export_file(path.to_str().unwrap().to_string(), "ZGFkb3M=".into()).unwrap();
+            assert_eq!(std::fs::read(path).unwrap(), b"dados");
+        }
+        let unsupported = directory.path().join("resultado.txt");
+        assert!(write_export_file(unsupported.to_str().unwrap().to_string(), "ZGFkb3M=".into()).is_err());
+        assert!(!unsupported.exists());
+    }
 
     #[test]
     fn contexto_de_banco_e_opcional_e_exclusivo_do_sql_server() {

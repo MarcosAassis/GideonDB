@@ -3,7 +3,7 @@
  * Os nomes em camelCase espelham os structs Rust. Senha nunca volta neste tipo.
  */
 
-export type Engine = "postgres" | "oracle" | "sqlserver";
+export type Engine = "postgres" | "oracle" | "sqlserver" | "mysql";
 
 export type SslMode = "disable" | "require" | "verify-full";
 

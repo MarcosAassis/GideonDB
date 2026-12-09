@@ -95,3 +95,9 @@ test("preserva SELECT com CTE e não confunde identificadores ou comentários co
     assert.equal(destructiveKeyword(sql), null, sql);
   }
 });
+
+test("reconhece escrita MySQL atrás de comentários e CTEs com crases", () => {
+  assert.equal(destructiveKeyword("# importar\r\nREPLACE INTO t VALUES (1)", "mysql"), "REPLACE");
+  assert.equal(destructiveKeyword("WITH `um``;dois` AS (SELECT 1) UPDATE t SET n = 2", "mysql"), "UPDATE");
+  assert.equal(destructiveKeyword(String.raw`WITH t AS (SELECT 'don\'t delete );') SELECT * FROM t`, "mysql"), null);
+});

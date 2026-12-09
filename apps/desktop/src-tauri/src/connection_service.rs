@@ -65,7 +65,7 @@ impl PreparedSession {
         });
         let password = self.secret.expose();
         let config = match self.engine {
-            Engine::Postgres => serde_json::json!({
+            Engine::Postgres | Engine::Mysql => serde_json::json!({
                 "host": self.host,
                 "port": self.port,
                 "database": self.database,
@@ -236,6 +236,11 @@ pub fn prepare_connect(
                 return Err(AppError::message("Informe o usuário."));
             }
         }
+        Engine::Mysql => {
+            if record.username.trim().is_empty() {
+                return Err(AppError::message("Informe o usuário."));
+            }
+        }
         Engine::Oracle => {
             if record.username.trim().is_empty() {
                 return Err(AppError::message("Informe o usuário."));
@@ -269,7 +274,9 @@ pub fn prepare_connect(
         port,
         database: record.database_name.clone().unwrap_or_default(),
         username: record.username.clone(),
-        ssl_mode: record.ssl_mode.clone().unwrap_or_else(|| "disable".to_string()),
+        ssl_mode: record.ssl_mode.clone().unwrap_or_else(|| {
+            if engine == Engine::Mysql { "verify-full" } else { "disable" }.to_string()
+        }),
         statement_timeout_secs: u32::try_from(record.statement_timeout_secs).unwrap_or(30),
         read_only: record.read_only,
         schema_name: record.schema_name.clone().unwrap_or_default(),
@@ -583,6 +590,11 @@ fn normalize(input: SaveConnectionRequest) -> Result<Normalized, AppError> {
                 return Err(AppError::message("Informe o usuário."));
             }
         }
+        Engine::Mysql => {
+            if username.is_empty() {
+                return Err(AppError::message("Informe o usuário."));
+            }
+        }
         Engine::Oracle => {
             if username.is_empty() {
                 return Err(AppError::message("Informe o usuário."));
@@ -625,10 +637,10 @@ fn normalize(input: SaveConnectionRequest) -> Result<Normalized, AppError> {
             input.connection_mode
         },
         username,
-        ssl_mode: input.ssl_mode.or(if input.engine == Engine::Postgres {
-            Some(SslMode::Disable)
-        } else {
-            None
+        ssl_mode: input.ssl_mode.or(match input.engine {
+            Engine::Postgres => Some(SslMode::Disable),
+            Engine::Mysql => Some(SslMode::VerifyFull),
+            _ => None,
         }),
         auth_mode: input.auth_mode.or(if input.engine == Engine::SqlServer {
             Some(SqlServerAuthMode::Sql)
@@ -697,7 +709,8 @@ fn timestamp() -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        create_group, delete_connection, duplicate_connection, delete_group, rename_group, save_connection,
+        create_group, delete_connection, duplicate_connection, delete_group, prepare_connect,
+        rename_group, save_connection,
     };
     use crate::db::Database;
     use crate::models::{Engine, OracleConnectionMode, SaveConnectionRequest, SqlServerAuthMode, SslMode};
@@ -790,6 +803,28 @@ mod tests {
         assert!(save_connection(&db, &secrets, input).is_err());
         assert!(db.list_connections().unwrap().is_empty());
         assert!(secrets.get("qualquer").is_none());
+    }
+
+    #[test]
+    fn mysql_salva_sem_database_e_prepara_tls_e_senha_do_cofre() {
+        let (_dir, db, secrets) = setup();
+        let mut input = postgres("MySQL local");
+        input.engine = Engine::Mysql;
+        input.port = 3306;
+        input.database_name = None;
+        input.schema_name = None;
+        input.ssl_mode = None;
+        let saved = save_connection(&db, &secrets, input).unwrap();
+        assert_eq!(saved.engine, "mysql");
+        assert_eq!(saved.ssl_mode.as_deref(), Some("verify-full"));
+        assert!(saved.password_stored);
+        assert!(!serde_json::to_string(&saved).unwrap().contains(SECRET));
+        let params = prepare_connect(&secrets, &saved, None).unwrap().into_params(Some(&saved.id));
+        assert_eq!(params["engine"], "mysql");
+        assert_eq!(params["config"]["port"], 3306);
+        assert_eq!(params["config"]["database"], "");
+        assert_eq!(params["config"]["sslMode"], "verify-full");
+        assert_eq!(params["config"]["password"], SECRET);
     }
 
     #[test]

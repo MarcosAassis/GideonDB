@@ -47,6 +47,17 @@ test("palavras são filtradas pelo prefixo e pelo motor, mesmo desconectado", as
   assert.deepEqual(labels(await run("sqlserver", "WHERE il|")), []);
   assert.deepEqual(labels(await run("oracle", "SELECT lim|")), []);
   assert.deepEqual(labels(await run("sqlserver", "MER|")), ["MERGE"]);
+  assert.deepEqual(labels(await run("mysql", "SELECT GROUP_CON|")), ["GROUP_CONCAT"]);
+});
+
+test("MySQL sugere tabelas e colunas com crases e ignora comentários #", async () => {
+  const { columns, context } = fixture("mysql");
+  context.catalog = catalog(null, schema("Vendas 2026", "Pedidos`Dia"));
+  const suggestions = await at("SELECT * FROM `Vendas 2026`.`Pe|", context);
+  assert.equal(suggestions.items[0].insertText, "`Pedidos``Dia`");
+  assert.deepEqual(labels(await at("SELECT p.Custo| FROM `Vendas 2026`.`Pedidos``Dia` AS p", context)), ["CustomerID", "CustomerName"]);
+  assert.deepEqual(columns, [{ database: null, schema: "Vendas 2026", table: "Pedidos`Dia" }]);
+  assert.deepEqual(labels(await at("SELECT 1 # LIM|", context)), []);
 });
 
 test("catálogo padrão nunca substitui o banco selecionado, nem durante falha ou resposta errada", async () => {

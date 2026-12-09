@@ -155,7 +155,7 @@ export function SettingsView({
 
       <h2>Host de drivers</h2>
       <p className="prose">
-        O processo Node abre o PostgreSQL, o Oracle e o SQL Server. Ele só inicia quando você testa, conecta ou pede a verificação abaixo.
+        O processo Node conecta ao PostgreSQL, Oracle, SQL Server e MySQL. Ele só inicia quando você testa, conecta ou pede a verificação abaixo.
       </p>
       {hostMessage ? <Banner tone={hostTone}>{hostMessage}</Banner> : null}
       <Button

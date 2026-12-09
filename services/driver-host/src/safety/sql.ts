@@ -6,13 +6,14 @@ const MAX_SQL_CHARS = 100_000;
  * Devolve uma única instrução, sem o ponto e vírgula final.
  * Comentários, textos e cifrões não contam como outro comando.
  */
-export function singleStatement(sql: string): string {
+export function singleStatement(sql: string, dialect?: "mysql"): string {
   if (sql.length > MAX_SQL_CHARS) {
     throw new DriverError("INVALID_CONFIG", "A instrução passa de 100 mil caracteres.");
   }
 
   let index = 0;
-  let state: "code" | "line" | "block" | "single" | "double" | "dollar" = "code";
+  const mysql = dialect === "mysql";
+  let state: "code" | "line" | "block" | "single" | "double" | "backtick" | "dollar" = "code";
   let dollar = "";
   let sawToken = false;
   let end = sql.length;
@@ -22,7 +23,7 @@ export function singleStatement(sql: string): string {
     const next = sql[index + 1] ?? "";
 
     if (state === "line") {
-      if (current === "\n") {
+      if (current === "\n" || (mysql && current === "\r")) {
         state = "code";
       }
       index += 1;
@@ -37,23 +38,13 @@ export function singleStatement(sql: string): string {
       index += 1;
       continue;
     }
-    if (state === "single") {
-      if (current === "'" && next === "'") {
+    if (state === "single" || state === "double" || state === "backtick") {
+      const quote = state === "single" ? "'" : state === "double" ? '"' : "`";
+      if ((current === quote && next === quote) || (mysql && state !== "backtick" && current === "\\" && next)) {
         index += 2;
         continue;
       }
-      if (current === "'") {
-        state = "code";
-      }
-      index += 1;
-      continue;
-    }
-    if (state === "double") {
-      if (current === '"' && next === '"') {
-        index += 2;
-        continue;
-      }
-      if (current === '"') {
+      if (current === quote) {
         state = "code";
       }
       index += 1;
@@ -69,12 +60,13 @@ export function singleStatement(sql: string): string {
       continue;
     }
 
-    if (current === "-" && next === "-") {
+    if (lineComment(sql, index, mysql)) {
       state = "line";
-      index += 2;
+      index += current === "#" ? 1 : 2;
       continue;
     }
     if (current === "/" && next === "*") {
+      rejectExecutableComment(sql, index, mysql);
       state = "block";
       index += 2;
       continue;
@@ -91,7 +83,13 @@ export function singleStatement(sql: string): string {
       index += 1;
       continue;
     }
-    if (current === "$") {
+    if (mysql && current === "`") {
+      state = "backtick";
+      sawToken = true;
+      index += 1;
+      continue;
+    }
+    if (!mysql && current === "$") {
       const tag = dollarTag(sql, index);
       if (tag) {
         state = "dollar";
@@ -103,7 +101,7 @@ export function singleStatement(sql: string): string {
     }
     if (current === ";") {
       end = index;
-      const rest = skipIdle(sql, index + 1);
+      const rest = skipIdle(sql, index + 1, mysql);
       if (rest < sql.length) {
         throw new DriverError("INVALID_CONFIG", "Execute uma instrução por vez.");
       }
@@ -115,7 +113,7 @@ export function singleStatement(sql: string): string {
     index += 1;
   }
 
-  if (state !== "code") {
+  if (state !== "code" && !(mysql && state === "line")) {
     throw new DriverError("INVALID_CONFIG", "A instrução SQL está incompleta.");
   }
   const statement = sql.slice(0, end).trim();
@@ -136,8 +134,8 @@ export function assertReadOnly(keyword: string, readOnly: boolean): void {
   }
 }
 
-export function leadingKeyword(statement: string): string {
-  let index = skipIdle(statement, 0);
+export function leadingKeyword(statement: string, dialect?: "mysql"): string {
+  let index = skipIdle(statement, 0, dialect === "mysql");
   let word = "";
   while (index < statement.length) {
     const current = statement[index] ?? "";
@@ -165,7 +163,18 @@ function dollarTag(sql: string, index: number): string | null {
   return null;
 }
 
-function skipIdle(sql: string, start: number): number {
+function lineComment(sql: string, index: number, mysql: boolean): boolean {
+  return (mysql && sql[index] === "#") ||
+    (sql.startsWith("--", index) && (!mysql || /[\u0000-\u0020\u007f]/.test(sql[index + 2] ?? "")));
+}
+
+function rejectExecutableComment(sql: string, index: number, mysql: boolean): void {
+  if (mysql && /^\/\*(?:!|M!)/i.test(sql.slice(index, index + 4))) {
+    throw new DriverError("INVALID_CONFIG", "Comentários executáveis do MySQL não são aceitos pelo editor.");
+  }
+}
+
+function skipIdle(sql: string, start: number, mysql = false): number {
   let index = start;
   while (index < sql.length) {
     const current = sql[index] ?? "";
@@ -174,14 +183,15 @@ function skipIdle(sql: string, start: number): number {
       index += 1;
       continue;
     }
-    if (current === "-" && next === "-") {
-      index += 2;
-      while (index < sql.length && sql[index] !== "\n") {
+    if (lineComment(sql, index, mysql)) {
+      index += current === "#" ? 1 : 2;
+      while (index < sql.length && sql[index] !== "\n" && (!mysql || sql[index] !== "\r")) {
         index += 1;
       }
       continue;
     }
     if (current === "/" && next === "*") {
+      rejectExecutableComment(sql, index, mysql);
       index += 2;
       while (index < sql.length && !(sql[index] === "*" && sql[index + 1] === "/")) {
         index += 1;

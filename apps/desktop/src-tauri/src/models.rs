@@ -8,6 +8,7 @@ pub enum Engine {
     Postgres,
     Oracle,
     SqlServer,
+    Mysql,
 }
 
 impl Engine {
@@ -16,6 +17,7 @@ impl Engine {
             Self::Postgres => "postgres",
             Self::Oracle => "oracle",
             Self::SqlServer => "sqlserver",
+            Self::Mysql => "mysql",
         }
     }
 
@@ -24,12 +26,13 @@ impl Engine {
             "postgres" => Ok(Self::Postgres),
             "oracle" => Ok(Self::Oracle),
             "sqlserver" => Ok(Self::SqlServer),
+            "mysql" => Ok(Self::Mysql),
             _ => Err(AppError::message("Banco desconhecido.")),
         }
     }
 
     pub fn is_live(self) -> bool {
-        matches!(self, Self::Postgres | Self::Oracle | Self::SqlServer)
+        matches!(self, Self::Postgres | Self::Oracle | Self::SqlServer | Self::Mysql)
     }
 }
 

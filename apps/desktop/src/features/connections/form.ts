@@ -76,7 +76,7 @@ export function formFromConnection(connection: Connection): FormState {
     sid: connection.sid ?? "",
     connectionMode: connection.connectionMode ?? "service",
     username: connection.username,
-    sslMode: connection.sslMode ?? "disable",
+    sslMode: connection.sslMode ?? (connection.engine === "mysql" ? "verify-full" : "disable"),
     authMode: connection.authMode ?? "sql",
     encrypt: connection.encrypt,
     trustServerCertificate: connection.trustServerCertificate,
@@ -99,6 +99,8 @@ export function withEngine(form: FormState, engine: Engine): FormState {
     schemaName: engine === "postgres"
       ? (form.schemaName.trim() === "" ? "public" : form.schemaName)
       : "",
+    sslMode: engine === "mysql" && form.engine !== "mysql" ? "verify-full" :
+      engine === "postgres" && form.engine === "mysql" ? "disable" : form.sslMode,
     connectionMode: engine === "oracle" ? form.connectionMode : form.connectionMode,
     authMode: engine === "sqlserver" ? form.authMode : form.authMode,
     encrypt: engine === "sqlserver" ? true : form.encrypt,
@@ -129,9 +131,9 @@ export function validateForm(form: FormState): Record<string, string> {
     if (form.databaseName.trim() === "") {
       errors.databaseName = "Informe o database.";
     }
-    if (form.username.trim() === "") {
-      errors.username = "Informe o usuário.";
-    }
+  }
+  if ((form.engine === "postgres" || form.engine === "mysql") && form.username.trim() === "") {
+    errors.username = "Informe o usuário.";
   }
   if (form.engine === "oracle") {
     if (form.username.trim() === "") {
@@ -197,7 +199,7 @@ export function toSaveInput(form: FormState): SaveConnectionInput {
     sid: blank(form.sid),
     connectionMode: form.engine === "oracle" ? form.connectionMode : null,
     username: form.username.trim(),
-    sslMode: form.engine === "postgres" ? form.sslMode : null,
+    sslMode: form.engine === "postgres" || form.engine === "mysql" ? form.sslMode : null,
     authMode: form.engine === "sqlserver" ? form.authMode : null,
     encrypt: form.encrypt,
     trustServerCertificate: form.trustServerCertificate,

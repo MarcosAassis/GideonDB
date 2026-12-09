@@ -168,6 +168,28 @@ impl Database {
             )?;
             tx.commit()?;
         }
+        if version < 6 {
+            // Reconstrói a tabela sem acionar o ON DELETE CASCADE dos favoritos.
+            self.conn.pragma_update(None, "foreign_keys", false)?;
+            let migration = (|| -> Result<(), AppError> {
+                let tx = self.conn.transaction()?;
+                tx.execute_batch(include_str!("migration_6_mysql.sql"))?;
+                let has_orphans: bool = tx.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM pragma_foreign_key_check)",
+                    [],
+                    |row| row.get(0),
+                )?;
+                if has_orphans {
+                    return Err(AppError::message("A migração encontrou relações inválidas nos dados locais."));
+                }
+                tx.execute("INSERT INTO schema_migrations (version) VALUES (6)", [])?;
+                tx.commit()?;
+                Ok(())
+            })();
+            let restore_foreign_keys = self.conn.pragma_update(None, "foreign_keys", true);
+            migration?;
+            restore_foreign_keys?;
+        }
         Ok(())
     }
 
@@ -627,6 +649,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("v4.sqlite");
         let legacy = Connection::open(&path).unwrap();
+        legacy.execute_batch(include_str!("schema.sql")).unwrap();
         legacy
             .execute_batch(
                 "
@@ -675,6 +698,43 @@ mod tests {
             assert_eq!(scripts[0].database, None);
             assert!(serde_json::to_value(&scripts[0]).unwrap()["database"].is_null());
         }
+    }
+
+    #[test]
+    fn migra_v5_para_mysql_sem_perder_conexao_grupo_ou_favorito() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("v5.sqlite");
+        let legacy = Connection::open(&path).unwrap();
+        legacy.execute_batch(include_str!("schema.sql")).unwrap();
+        legacy.execute_batch(
+            "
+            CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY);
+            INSERT INTO schema_migrations VALUES (5);
+            CREATE TABLE favorites (
+                connection_id TEXT PRIMARY KEY REFERENCES connections(id) ON DELETE CASCADE,
+                created_at TEXT NOT NULL
+            );
+            INSERT INTO connection_groups VALUES ('g1', 'Equipe', 0, 'old', 'old');
+            INSERT INTO connections (
+                id, group_id, name, engine, host, port, username, connect_timeout_secs,
+                statement_timeout_secs, password_stored, created_at, updated_at
+            ) VALUES ('c1', 'g1', 'Local', 'postgres', 'localhost', 5432, 'ana', 15, 30, 1, 'old', 'old');
+            INSERT INTO favorites VALUES ('c1', 'old');
+            ",
+        ).unwrap();
+        drop(legacy);
+
+        let database = Database::open(&path).unwrap();
+        let previous = database.get_connection("c1").unwrap().unwrap();
+        assert_eq!(previous.engine, "postgres");
+        assert_eq!(previous.group_id.as_deref(), Some("g1"));
+        assert!(previous.password_stored);
+        assert_eq!(database.list_favorites().unwrap(), ["c1"]);
+        database.conn.execute("UPDATE connections SET engine = 'mysql', port = 3306 WHERE id = 'c1'", []).unwrap();
+        assert_eq!(database.get_connection("c1").unwrap().unwrap().engine, "mysql");
+
+        assert!(database.delete_connection("c1").unwrap());
+        assert!(database.list_favorites().unwrap().is_empty());
     }
 
     #[test]

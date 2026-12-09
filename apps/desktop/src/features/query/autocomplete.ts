@@ -20,7 +20,7 @@ interface Suggestion {
   detail?: string;
 }
 
-type Delimiter = '"' | "[";
+type Delimiter = '"' | "[" | "`";
 interface Token {
   kind: "name" | "symbol" | "ignored";
   value: string;
@@ -31,6 +31,7 @@ interface Token {
 }
 
 const namePattern = /[\p{L}_][\p{L}\p{N}\p{M}_$#]*/uy;
+const mysqlNamePattern = /[\p{L}_][\p{L}\p{N}\p{M}_$]*/uy;
 const numberPattern = /\d+(?:\.\d+)?/y;
 const dollarPattern = /\$(?:[a-zA-Z_][\w]*)?\$/y;
 const oracleQuotePattern = /n?q'([^\s])/iy;
@@ -40,22 +41,24 @@ const closing = (delimiter: Delimiter) => delimiter === "[" ? "]" : delimiter;
 
 function lex(sql: string, engine: Engine): Token[] {
   const tokens: Token[] = [];
+  const mysql = engine === "mysql";
+  const identifier = mysql ? mysqlNamePattern : namePattern;
   for (let start = 0, end = 0; start < sql.length; start = end) {
     const ch = sql[start];
     end = start + 1;
     if (/\s/.test(ch)) continue;
     oracleQuotePattern.lastIndex = start;
     const oracleQuote = engine === "oracle" && /[nq]/i.test(ch) ? oracleQuotePattern.exec(sql) : null;
-    if (sql.startsWith("--", start)) {
-      end = sql.indexOf("\n", start + 2);
-      if (end < 0) end = sql.length;
+    if ((mysql && ch === "#") ||
+        (sql.startsWith("--", start) && (!mysql || /[\u0000-\u0020\u007f]/.test(sql[start + 2] ?? "")))) {
+      while (end < sql.length && sql[end] !== "\n" && (!mysql || sql[end] !== "\r")) end++;
       tokens.push({ kind: "ignored", value: "", start, end, open: true });
     } else if (sql.startsWith("/*", start)) {
       end = start + 2;
       let depth = 1;
       while (depth && end < sql.length) {
         if (sql.startsWith("*/", end)) { depth--; end += 2; }
-        else if (engine !== "oracle" && sql.startsWith("/*", end)) { depth++; end += 2; }
+        else if (engine !== "oracle" && !mysql && sql.startsWith("/*", end)) { depth++; end += 2; }
         else end++;
       }
       tokens.push({ kind: "ignored", value: "", start, end, open: depth > 0 });
@@ -64,10 +67,11 @@ function lex(sql: string, engine: Engine): Token[] {
       const close = sql.indexOf(`${pairedDelimiters[fence] ?? fence}'`, oracleQuotePattern.lastIndex);
       end = close < 0 ? sql.length : close + 2;
       tokens.push({ kind: "ignored", value: "", start, end, open: close < 0 });
-    } else if (ch === "'" || ch === '"' || (ch === "[" && engine === "sqlserver")) {
+    } else if (ch === "'" || ch === '"' || (ch === "`" && mysql) || (ch === "[" && engine === "sqlserver")) {
       const close = ch === "[" ? "]" : ch;
-      const backslash = ch === "'" && engine === "postgres" && /[Ee]/.test(sql[start - 1] ?? "") &&
-        tokens.at(-1)?.start === start - 1 && tokens.at(-1)?.end === start;
+      const literal = ch === "'" || (mysql && ch === '"');
+      const backslash = literal && (mysql || (engine === "postgres" && /[Ee]/.test(sql[start - 1] ?? "") &&
+        tokens.at(-1)?.start === start - 1 && tokens.at(-1)?.end === start));
       let value = "";
       let open = true;
       while (end < sql.length) {
@@ -75,9 +79,9 @@ function lex(sql: string, engine: Engine): Token[] {
         if (backslash && char === "\\" && end < sql.length) { end++; continue; }
         if (char === close && sql[end] !== close) { open = false; break; }
         if (char === close) end++;
-        if (ch !== "'") value += char;
+        if (!literal) value += char;
       }
-      tokens.push(ch === "'"
+      tokens.push(literal
         ? { kind: "ignored", value: "", start, end, open }
         : { kind: "name", value, start, end, delimiter: ch as Delimiter, open });
     } else if (ch === "$" && engine === "postgres" && (dollarPattern.lastIndex = start, dollarPattern.test(sql))) {
@@ -86,8 +90,8 @@ function lex(sql: string, engine: Engine): Token[] {
       end = close < 0 ? sql.length : close + tag.length;
       tokens.push({ kind: "ignored", value: "", start, end, open: close < 0 });
     } else {
-      namePattern.lastIndex = numberPattern.lastIndex = start;
-      const name = namePattern.exec(sql)?.[0];
+      identifier.lastIndex = numberPattern.lastIndex = start;
+      const name = identifier.exec(sql)?.[0];
       const value = name ?? numberPattern.exec(sql)?.[0] ?? ch;
       end = start + value.length;
       tokens.push({ kind: name ? "name" : "symbol", value, start, end });
@@ -105,7 +109,7 @@ const keywordSets = Object.fromEntries(
 
 function matchesName(name: string, token: Token, engine: Engine) {
   const wanted = token.value;
-  if (engine === "sqlserver") return lower(name) === lower(wanted);
+  if (engine === "sqlserver" || engine === "mysql") return lower(name) === lower(wanted);
   return name === (token.delimiter ? wanted : engine === "oracle" ? wanted.toUpperCase() : lower(wanted));
 }
 
@@ -159,6 +163,7 @@ function aliasSource(tokens: Token[], before: number, qualifier: Token, engine: 
 function quoteIdent(engine: Engine, name: string, delimiter?: Delimiter) {
   if (!delimiter) {
     if (engine === "sqlserver") delimiter = "[";
+    else if (engine === "mysql") delimiter = "`";
     else {
       const folded = engine === "postgres" ? lower(name) : name.toUpperCase();
       if (folded === name && /^[\p{L}_][\p{L}\p{N}\p{M}_$#]*$/u.test(name) &&
@@ -226,7 +231,8 @@ export async function completeSql(
   let previous = following < 0 ? tokens.length - 1 : following - (current.end <= offset && !name ? 0 : 1);
   // Comentários não participam da cadeia, mas Ranges nunca cobrem o comentário.
   const skipComments = () => {
-    while (tokens[previous]?.kind === "ignored" && /^(?:--|\/\*)/.test(sql.slice(tokens[previous].start, tokens[previous].start + 2))) previous--;
+    const comment = engine === "mysql" ? /^(?:#|--|\/\*)/ : /^(?:--|\/\*)/;
+    while (tokens[previous]?.kind === "ignored" && comment.test(sql.slice(tokens[previous].start, tokens[previous].start + 2))) previous--;
   };
   skipComments();
   const qualifiers: Token[] = [];

@@ -5,12 +5,14 @@
   "type": "module",
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "test": "tsc -p tsconfig.json && node --test dist/safety/redact.test.js dist/safety/sql.test.js dist/rpc/dispatch.test.js dist/rpc/sqlserver.integration.test.js dist/adapters/postgres.test.js dist/adapters/sqlserver.test.js dist/adapters/oracle.test.js dist/adapters/sspi.test.js",
+    "test": "tsc -p tsconfig.json && node --test dist/safety/redact.test.js dist/safety/sql.test.js dist/rpc/dispatch.test.js dist/rpc/sqlserver.integration.test.js dist/rpc/mysql.integration.test.js dist/adapters/postgres.test.js dist/adapters/sqlserver.test.js dist/adapters/oracle.test.js dist/adapters/sspi.test.js",
+    "test:integration:mysql": "tsc -p tsconfig.json && node --test dist/rpc/mysql.integration.test.js",
     "test:integration:sqlserver": "tsc -p tsconfig.json && node --test dist/rpc/sqlserver.integration.test.js"
   },
   "dependencies": {
     "@gideondb/contracts": "workspace:*",
     "koffi": "^3.4.1",
+    "mysql2": "^3.26.4",
     "oracledb": "^6.8.0",
     "pg": "^8.16.0",
     "tedious": "^19.0.0"

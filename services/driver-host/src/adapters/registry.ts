@@ -1,4 +1,5 @@
 import type { Engine } from "@gideondb/contracts";
+import { createMysqlAdapter } from "./mysql.js";
 import { createOracleAdapter } from "./oracle.js";
 import { readConfig, readConnectionId, readDatabase, readEngine, readOffset, readOptionalDatabase, readPageSize, readQueryId, readSql, readTableColumns } from "./parse.js";
 import { createPostgresAdapter, type PgFactory } from "./postgres.js";
@@ -14,6 +15,7 @@ export function createRegistry(postgresFactory?: PgFactory): HostRegistry {
     postgres: createPostgresAdapter(postgresFactory),
     oracle: createOracleAdapter(),
     sqlserver: createSqlServerAdapter(),
+    mysql: createMysqlAdapter(),
   };
 
   return {

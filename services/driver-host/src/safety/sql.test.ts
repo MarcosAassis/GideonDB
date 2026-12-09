@@ -31,3 +31,13 @@ test("rejeita duas instruções e texto vazio", () => {
 test("a palavra inicial ignora comentário", () => {
   assert.equal(leadingKeyword("/* cabeçalho */\nWITH cte AS (select 1) select * from cte"), "with");
 });
+
+test("MySQL lê crases, escapes e comentários sem aceitar instruções adicionais", () => {
+  const query = "# cabeçalho\r\nSELECT `a``;b`, 'it\\'s; ok', 1--2";
+  assert.equal(singleStatement(`${query}; # fim`, "mysql"), query);
+  assert.equal(leadingKeyword(query, "mysql"), "select");
+  assert.equal(singleStatement("select 1 # até o fim", "mysql"), "select 1 # até o fim");
+  assert.throws(() => singleStatement("select 1--2; select 2", "mysql"), /uma instrução/);
+  assert.throws(() => singleStatement("select 1; /*!80000 DELETE FROM t */", "mysql"), /Comentários executáveis/);
+  assert.throws(() => singleStatement("select `incompleto", "mysql"), /incompleta/);
+});

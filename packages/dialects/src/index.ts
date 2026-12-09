@@ -36,9 +36,16 @@ export const engineProfiles: Record<Engine, EngineProfile> = {
     defaultPort: 1433,
     livePhase: 3,
   },
+  mysql: {
+    engine: "mysql",
+    label: "MySQL",
+    shortLabel: "MY",
+    defaultPort: 3306,
+    livePhase: 3,
+  },
 };
 
-export const engineOrder: readonly Engine[] = ["postgres", "oracle", "sqlserver"];
+export const engineOrder: readonly Engine[] = ["postgres", "oracle", "sqlserver", "mysql"];
 
 export function engineIsAvailable(engine: Engine): boolean {
   return engineProfiles[engine].livePhase <= 3;
@@ -79,5 +86,10 @@ export const engineKeywords: Record<Engine, readonly string[]> = {
     "getdate", "sysdatetime", "nvarchar", "bit", "bigint", "uniqueidentifier", "datetime2",
     "dbo", "use", "database", "declare", "exec", "execute", "try_cast", "try_convert",
     "pivot", "unpivot", "identity", "if", "nocount", "using",
+  ],
+  mysql: [
+    ...commonKeywords, "limit", "recursive", "explain", "show", "describe", "use", "database",
+    "ifnull", "group_concat", "auto_increment", "unsigned", "duplicate", "key", "engine",
+    "json_extract", "datetime", "timestamp", "bigint", "text", "boolean", "true", "false",
   ],
 };

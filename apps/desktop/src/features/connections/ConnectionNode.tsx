@@ -32,6 +32,10 @@ export function tableQuery(engine: Engine, schema: string, table: string, databa
   if (engine === "oracle") {
     return `SELECT *\nFROM ${quoteIdent(schema)}.${quoteIdent(table)}\nFETCH FIRST 200 ROWS ONLY`;
   }
+  if (engine === "mysql") {
+    const quote = (value: string) => `\`${value.replaceAll("`", "``")}\``;
+    return `SELECT *\nFROM ${quote(schema)}.${quote(table)}\nLIMIT 200`;
+  }
   return `SELECT *\nFROM ${quoteIdent(schema)}.${quoteIdent(table)}\nLIMIT 200`;
 }
 

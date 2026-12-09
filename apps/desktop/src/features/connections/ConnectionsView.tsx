@@ -4,6 +4,7 @@ import { ChevronDown, ChevronRight, FolderPlus, Plus, Search } from "lucide-reac
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { api, errorMessage } from "../../app/api";
+import type { QueryMenuState, WorkbenchRequest } from "../../app/menuCommands";
 import { useToast } from "../../app/toast";
 import { CatalogScope } from "../query/catalogScope";
 import { QueryWorkspace } from "../query/QueryWorkspace";
@@ -33,6 +34,9 @@ export function ConnectionsView({
   focusId,
   onFocusConsumed,
   visible,
+  workbenchRequest,
+  onWorkbenchConsumed,
+  onQueryMenu,
 }: {
   settings: AppSettings;
   onStatus: (text: string) => void;
@@ -46,10 +50,14 @@ export function ConnectionsView({
     scriptName?: string | null;
     favorite?: boolean;
     database?: string | null;
+    forceNewTab?: boolean;
   } | null;
   onPendingConsumed: () => void;
   focusId: string | null;
   onFocusConsumed: () => void;
+  workbenchRequest: WorkbenchRequest | null;
+  onWorkbenchConsumed: () => void;
+  onQueryMenu: (state: QueryMenuState | null) => void;
 }) {
   const pushToast = useToast();
   const [groups, setGroups] = useState<ConnectionGroup[]>([]);
@@ -74,7 +82,9 @@ export function ConnectionsView({
   const scopes = useRef(new Map<string, CatalogScope>());
   const [catalogStatus, setCatalogStatus] = useState<Record<string, "idle" | "loading" | "ready" | "error">>({});
   const [catalogError, setCatalogError] = useState<Record<string, string>>({});
-  const [draftSql, setDraftSql] = useState<{ connectionId: string; sql: string; token: number; database?: string | null } | null>(null);
+  const [draftSql, setDraftSql] = useState<{
+    connectionId: string; sql: string; token: number; database?: string | null; forceNewTab?: boolean;
+  } | null>(null);
   const [serversOpen, setServersOpen] = useState(true);
   const [favoriteIds, setFavoriteIds] = useState<string[]>([]);
   const missingHistory = useRef<number | null>(null);
@@ -172,18 +182,22 @@ export function ConnectionsView({
   }, [focusId, loading, connections, onFocusConsumed, pushToast]);
 
   useEffect(() => {
-    if (!visible) {
-      return;
-    }
-    function onKey(event: KeyboardEvent) {
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "n") {
-        event.preventDefault();
+    if (!visible || !workbenchRequest || (workbenchRequest.kind === "new-query" && loading)) return;
+    if (workbenchRequest.kind === "new-connection") {
+      setMode({ type: "create", groupId: null });
+    } else {
+      const owner = connections.find(({ id }) => id === selectedId) ?? connections[0];
+      if (owner) {
+        setSelectedId(owner.id);
+        setMode({ type: "detail" });
+        setDraftSql({ connectionId: owner.id, sql: "", token: performance.now(), forceNewTab: seenConnection.current });
+      } else {
         setMode({ type: "create", groupId: null });
+        onStatus("Cadastre uma conexão para abrir uma consulta.");
       }
     }
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [visible]);
+    onWorkbenchConsumed();
+  }, [visible, workbenchRequest, loading, connections, selectedId, onStatus, onWorkbenchConsumed]);
 
   const selected = connections.find((connection) => connection.id === selectedId) ?? null;
   const filtered = useMemo(() => {
@@ -300,6 +314,15 @@ export function ConnectionsView({
     void connect(connection);
   }
 
+  function disconnect(connection: Connection) {
+    void run(async () => {
+      await api.disconnect(connection.id);
+      forgetCatalog(connection.id);
+      applyActiveSessions(await api.activeSessions());
+      pushToast("info", `Sessão de ${connection.name} encerrada.`);
+    }, "disconnect");
+  }
+
   function renderNode(connection: Connection) {
     return (
       <ConnectionNode
@@ -335,14 +358,7 @@ export function ConnectionsView({
           requestConnect(connection);
         }}
         onConnect={() => requestConnect(connection)}
-        onDisconnect={() => {
-          void run(async () => {
-            await api.disconnect(connection.id);
-            forgetCatalog(connection.id);
-            applyActiveSessions(await api.activeSessions());
-            pushToast("info", `Sessão de ${connection.name} encerrada.`);
-          }, "disconnect");
-        }}
+        onDisconnect={() => disconnect(connection)}
         onEdit={() => {
           setSelectedId(connection.id);
           setMode({ type: "edit" });
@@ -580,6 +596,8 @@ export function ConnectionsView({
               initialConnectionId={selectedId ?? connections[0]?.id ?? ""}
               pending={pending}
               pendingSql={pendingSql ?? draftSql}
+              onConnect={requestConnect}
+              onDisconnect={disconnect}
               onPendingConsumed={() => {
                 if (pendingSql) {
                   onPendingConsumed();
@@ -589,6 +607,7 @@ export function ConnectionsView({
               }}
               onStatus={onStatus}
               onTabDatabase={setTabDatabase}
+              onMenuState={onQueryMenu}
               shortcutsActive={visible && mode.type === "detail"}
             />
           </div>
@@ -596,7 +615,7 @@ export function ConnectionsView({
         {!seenConnection.current && mode.type === "empty" ? (
           <div className="empty-state">
             <h1>GideonDB</h1>
-            <p>Cadastre uma conexão PostgreSQL, Oracle ou SQL Server, teste e abra a sessão.</p>
+            <p>Cadastre uma conexão PostgreSQL, Oracle, SQL Server ou MySQL, teste e abra a sessão.</p>
             <Button variant="primary" onClick={() => setMode({ type: "create", groupId: null })}>
               Nova conexão
             </Button>
