@@ -32,14 +32,22 @@ const fixture = `
   rows[1] = ["", "NULL"];
   for (const i of [41, 912, 1111]) rows[i][1] = "ALVO " + i;
   const columns = Array.from({ length: 2 }, () => ({ name: "repetido", dataType: "text" }));
-  const root = createRoot(document.querySelector("#fixture"));
+  const root = createRoot(document.querySelector("#fixture"), {
+    onUncaughtError: (error) => { window.fixtureError = error.stack ?? String(error); },
+  });
+  window.savedResults = [];
   window.mount = (queryId = "A", size = 1000, offset = 0) => {
     const data = (queryId === "A" ? rows : [["novo resultado", "outro valor"]]).slice(0, size);
-    flushSync(() => root.render(h(ResultGrid, { page: { queryId, offset, columns, rows: data } })));
+    flushSync(() => root.render(h(ResultGrid, {
+      page: { queryId, offset, columns, rows: data },
+      onExport: (kind, result) => window.savedResults.push({ kind, rows: result.rows }),
+    })));
   };
   window.grid = () => document.querySelector(".result-grid");
   window.active = () => document.getElementById(grid().getAttribute("aria-activedescendant"));
   window.rowNumbers = () => [...grid().querySelectorAll('tbody th[scope="row"]')].map((cell) => Number(cell.textContent));
+  window.tool = (label) => document.querySelector('.result-grid-rail [aria-label="' + label + '"]');
+  window.choose = (label) => [...document.querySelectorAll('[role=menuitem]')].find((item) => item.firstChild.textContent.trim() === label).click();
   window.filterBy = (text) => {
     const field = document.querySelector('input[type="search"]');
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(field, text);
@@ -76,7 +84,7 @@ test("cópia acessível e filtro na grade virtualizada, sem backend", {
     configFile: false,
     cacheDir: join(temporary, "vite"),
     esbuild: { jsx: "automatic" },
-    optimizeDeps: { noDiscovery: true, include: ["react", "react-dom", "react-dom/client", "react/jsx-runtime", "react/jsx-dev-runtime"] },
+    optimizeDeps: { noDiscovery: true, include: ["react", "react-dom", "react-dom/client", "react/jsx-runtime", "react/jsx-dev-runtime", "lucide-react", "fflate"] },
     server: { host: "127.0.0.1", port: 0, hmr: false, watch: null },
     plugins: [{
       name: "result-grid-fixture",
@@ -149,7 +157,7 @@ test("cópia acessível e filtro na grade virtualizada, sem backend", {
 
   await send("Browser.grantPermissions", { origin: url, permissions: ["clipboardReadWrite", "clipboardSanitizedWrite"] });
   await send("Page.navigate", { url });
-  const deadline = Date.now() + 15_000;
+  const deadline = Date.now() + 20_000;
   while (Date.now() < deadline && !await evaluate("!!window.active?.() || !!window.fixtureError")) await delay(50);
   assert.equal(await evaluate("!!window.active?.()"), true, await evaluate("window.fixtureError ?? 'Fixture não carregou'"));
   await send("Page.bringToFront");
@@ -179,23 +187,55 @@ test("cópia acessível e filtro na grade virtualizada, sem backend", {
     await copied("NULL");
   });
 
-  await t.test("clique contextual e Shift+F10 focam a ação; Escape restaura a grade", async () => {
+  await t.test("clique contextual e Shift+F10 focam o menu completo; Escape restaura a grade", async () => {
     const { x, y } = await evaluate("(() => { const r = grid().querySelector('td').getBoundingClientRect(); return { x: r.left + 5, y: r.top + 5 }; })()");
     await send("Input.dispatchMouseEvent", { type: "mousePressed", button: "right", clickCount: 1, x, y });
     await send("Input.dispatchMouseEvent", { type: "mouseReleased", button: "right", clickCount: 1, x, y });
-    assert.equal(await evaluate("document.activeElement.textContent.trim()"), "Copiar célula");
+    assert.equal(await evaluate("document.activeElement.firstChild.textContent.trim()"), "Selecionar tudo");
     assert.equal(await evaluate("grid().querySelector('[data-context]').textContent"), "  a primeira\nlinha  ");
+    assert.deepEqual(await evaluate("[...document.querySelectorAll('[role=menuitem]')].map(item => item.firstChild.textContent.trim())"), [
+      "Selecionar tudo", "Salvar como CSV", "Salvar como Excel", "Salvar como JSON", "Salvar como Markdown", "Salvar como XML",
+      "Copiar", "Copiar com cabeçalhos", "Copiar cabeçalhos",
+    ]);
+    await key("End", 35);
+    await key("ArrowUp", 38);
+    await key("ArrowUp", 38);
     await key("Enter", 13);
     assert.equal(await evaluate("document.activeElement === grid()"), true);
     await copied("  a primeira\nlinha  ");
     await key("F10", 121, 8);
-    assert.equal(await evaluate("document.activeElement.textContent.trim()"), "Copiar célula");
+    assert.equal(await evaluate("document.activeElement.firstChild.textContent.trim()"), "Selecionar tudo");
     await key("Escape", 27);
     assert.equal(await evaluate("document.activeElement === grid() && !document.querySelector('.result-grid-context')"), true);
   });
 
+  await t.test("# seleciona todas as linhas carregadas, inclusive as virtualizadas e de novos lotes", async () => {
+    await evaluate("grid().querySelector('thead .row-index button').click()");
+    assert.equal(await evaluate("grid().querySelector('thead .row-index button').getAttribute('aria-pressed')"), "true");
+    assert.ok((await evaluate("grid().querySelectorAll('tbody tr[aria-selected=true]').length")) < 40);
+    await key("c", 67, 2);
+    const text = await clipboard();
+    assert.ok(text.startsWith('"  a primeira\nlinha  "\tNULL\n\tNULL\n'));
+    assert.ok(text.endsWith("linha 999\tcoluna 999"));
+    await evaluate("mount('A', 1200)");
+    await key("c", 67, 10);
+    const withHeaders = await clipboard();
+    assert.ok(withHeaders.startsWith("repetido\trepetido\n"));
+    assert.ok(withHeaders.endsWith("linha 1199\tcoluna 1199"));
+    await key("h", 72, 10);
+    await copied("repetido\trepetido");
+    await key("Escape", 27);
+    assert.equal(await evaluate("grid().querySelector('thead .row-index button').getAttribute('aria-pressed')"), "false");
+    await evaluate("grid().querySelector('tbody .row-index').click()");
+    await key("c", 67, 2);
+    await copied('"  a primeira\nlinha  "\tNULL');
+    await key("a", 65, 2);
+    assert.equal(await evaluate("grid().querySelector('thead .row-index button').getAttribute('aria-pressed')"), "true");
+  });
+
   await t.test("filtro preserva a numeração, lotes e virtualização; novo resultado limpa o estado", async () => {
     assert.ok((await evaluate("rowNumbers().length")) < 40);
+    await evaluate("mount('A', 1000); tool('Filtrar valores').click()");
     await evaluate("filterBy('null')");
     assert.deepEqual(await evaluate("rowNumbers()"), [2]);
     await evaluate("filterBy('alvo')");
@@ -222,8 +262,34 @@ test("cópia acessível e filtro na grade virtualizada, sem backend", {
     assert.equal(await evaluate("document.querySelector('.result-scroll').scrollTop"), 0);
     assert.equal(await evaluate("!!document.querySelector('.result-grid-context')"), false);
     assert.equal(await evaluate("document.querySelector('[role=status]').textContent"), "");
-    await evaluate("filterBy('alvo'); mount('A')");
-    assert.equal(await evaluate("document.querySelector('input[type=search]').value"), "");
+    assert.equal(await evaluate("!!document.querySelector('input[type=search]')"), false);
+    await evaluate("mount('A')");
+    assert.equal(await evaluate("!!document.querySelector('input[type=search]')"), false);
     assert.equal(await evaluate("rowNumbers()[0]"), 1);
+  });
+
+  await t.test("menu, atalhos e ícones exportam a grade filtrada e ordenada", async () => {
+    await evaluate("mount('B'); mount('A')");
+    await evaluate("tool('Filtrar valores').click()");
+    await evaluate("filterBy('alvo')");
+    await evaluate("grid().querySelectorAll('.result-column')[1].click()");
+    await evaluate("choose('Ordenar decrescente')");
+    assert.deepEqual(await evaluate("rowNumbers()"), [913, 42]);
+    await evaluate("grid().focus()");
+    await key("F10", 121, 8);
+    await evaluate("choose('Selecionar tudo')");
+    await key("F10", 121, 8);
+    await evaluate("choose('Copiar com cabeçalhos')");
+    await copied("repetido\trepetido\nlinha 912\tALVO 912\nlinha 41\tALVO 41");
+    await key("F10", 121, 8);
+    await evaluate("choose('Salvar como Markdown')");
+    await key("k", 75, 2);
+    await key("x", 88, 2);
+    await evaluate("tool('Salvar como Excel').click()");
+    assert.deepEqual(await evaluate("savedResults.map(({ kind, rows }) => [kind, rows.map(row => row[1])])"), [
+      ["md", ["ALVO 912", "ALVO 41"]],
+      ["xml", ["ALVO 912", "ALVO 41"]],
+      ["xlsx", ["ALVO 912", "ALVO 41"]],
+    ]);
   });
 });

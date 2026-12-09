@@ -3,7 +3,18 @@ import { strToU8, zipSync } from "fflate";
 
 const EXCEL_ROW_LIMIT = 1_048_575;
 
-export function resultToCsv(page: QueryPage): string {
+export const RESULT_FORMATS = [
+  { kind: "csv", label: "CSV", key: "C" },
+  { kind: "xlsx", label: "Excel", key: "E" },
+  { kind: "json", label: "JSON", key: "J" },
+  { kind: "md", label: "Markdown", key: "M" },
+  { kind: "xml", label: "XML", key: "X" },
+] as const;
+
+export type ResultFormat = (typeof RESULT_FORMATS)[number]["kind"];
+export type ResultData = Pick<QueryPage, "columns" | "rows">;
+
+export function resultToCsv(page: ResultData): string {
   const lines = [page.columns.map((column) => csvCell(column.name)).join(";")];
   for (const row of page.rows) {
     lines.push(row.map((cell) => csvCell(cell ?? "")).join(";"));
@@ -11,18 +22,48 @@ export function resultToCsv(page: QueryPage): string {
   return `\uFEFF${lines.join("\r\n")}\r\n`;
 }
 
-export function resultToJson(page: QueryPage): string {
+export function resultToJson(page: ResultData): string {
+  const taken = new Set<string>();
+  const names = new Set(page.columns.map(({ name }) => name));
+  const keys = page.columns.map(({ name }) => {
+    let key = name;
+    let suffix = 2;
+    if (taken.has(key)) do {
+      key = `${name} (${suffix++})`;
+    } while (taken.has(key) || names.has(key));
+    taken.add(key);
+    return key;
+  });
   const objects = page.rows.map((row) => {
-    const record: Record<string, string | null> = {};
-    page.columns.forEach((column, index) => {
-      record[column.name] = row[index] ?? null;
-    });
-    return record;
+    return Object.fromEntries(keys.map((key, index) => [key, row[index] ?? null]));
   });
   return `${JSON.stringify(objects, null, 2)}\n`;
 }
 
-export function resultToXlsx(page: QueryPage): { bytes: Uint8Array; omitted: number } {
+export function resultToMarkdown(page: ResultData): string {
+  const line = (cells: string[]) => `| ${cells.join(" | ")} |`;
+  const cell = (value: string) => value
+    .replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;")
+    .replace(/[\\|`*_~[\]]/g, "\\$&")
+    .replace(/\r\n?|\n/g, "<br>");
+  return [
+    line(page.columns.map(({ name }) => cell(name))),
+    line(page.columns.map(() => "---")),
+    ...page.rows.map((row) => line(page.columns.map((_, index) => cell(row[index] ?? "NULL")))),
+  ].join("\n") + "\n";
+}
+
+export function resultToXml(page: ResultData): string {
+  const columns = page.columns.map(({ name }) => `    <column>${xmlEscape(name)}</column>`).join("\n");
+  const rows = page.rows.map((row) =>
+    `    <row>${page.columns.map((_, index) =>
+      row[index] == null ? '<cell null="true"/>' : `<cell>${xmlEscape(row[index])}</cell>`,
+    ).join("")}</row>`,
+  ).join("\n");
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<result>\n  <columns>\n${columns}\n  </columns>\n  <rows>\n${rows}\n  </rows>\n</result>\n`;
+}
+
+export function resultToXlsx(page: ResultData): { bytes: Uint8Array; omitted: number } {
   const rows = page.rows.length > EXCEL_ROW_LIMIT ? page.rows.slice(0, EXCEL_ROW_LIMIT) : page.rows;
   const omitted = page.rows.length - rows.length;
   const sheetRows = [
@@ -49,7 +90,7 @@ export function resultToXlsx(page: QueryPage): { bytes: Uint8Array; omitted: num
   return { bytes, omitted };
 }
 
-export function exportFileName(connectionName: string, extension: "xlsx" | "csv" | "json"): string {
+export function exportFileName(connectionName: string, extension: ResultFormat): string {
   const stem = connectionName.replace(/[^\p{L}\p{N}_-]+/gu, "-").replace(/^-+|-+$/g, "");
   const stamp = new Date().toISOString().slice(0, 16).replace(/[:T]/g, "-");
   return `${stem || "resultado"}-${stamp}.${extension}`;
@@ -98,10 +139,11 @@ function columnName(index: number): string {
 
 function xmlEscape(value: string): string {
   return value
-    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, "")
+    .replace(/[^\u0009\u000A\u000D\u0020-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]/gu, "")
     .replaceAll("&", "&amp;")
     .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;");
+    .replaceAll(">", "&gt;")
+    .replaceAll("\r", "&#13;");
 }
 
 const CONTENT_TYPES = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
