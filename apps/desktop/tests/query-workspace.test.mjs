@@ -39,7 +39,7 @@ const fixture = `
   mockIPC((command, args = {}) => {
     if (command === "get_settings") return { theme: "dark", sidebarWidth: 300, connectTimeoutSecs: 15, statementTimeoutSecs: 30 };
     if (command === "list_connections") return connections;
-    if (command === "plugin:app|version") return "0.1.2";
+    if (command === "plugin:app|version") return "0.1.3";
     if (["list_groups", "list_favorites", "active_sessions", "list_history", "list_scripts"].includes(command)) return [];
     if (command === "plugin:dialog|save") {
       fileCalls.push({ command, options: args.options });
@@ -451,7 +451,7 @@ test("QueryWorkspace: execução e cancelamento isolados por conexão", {
   await waitFor(() => evaluate("!!document.querySelector('[role=dialog][aria-label=\"Salvar script\"]')"), Boolean, "Ctrl+S não abriu o diálogo de script");
   await evaluate("window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))");
   await menuClick("Ajuda", "Sobre o GideonDB");
-  await waitFor(() => evaluate("document.querySelector('[role=dialog][aria-label=\"Sobre o GideonDB\"]')?.textContent"), (text) => text?.includes("Versão 0.1.2"), "Sobre não exibiu a versão corrente");
+  await waitFor(() => evaluate("document.querySelector('[role=dialog][aria-label=\"Sobre o GideonDB\"]')?.textContent"), (text) => text?.includes("Versão 0.1.3"), "Sobre não exibiu a versão corrente");
   await evaluate("window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))");
 
   await evaluate("window.dispatchEvent(new KeyboardEvent('keydown', { key: 'p', ctrlKey: true, shiftKey: true, cancelable: true }))");
