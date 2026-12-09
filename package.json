@@ -1,0 +1,20 @@
+{
+  "name": "gideondb",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Cliente desktop para Oracle, PostgreSQL e SQL Server",
+  "packageManager": "pnpm@10.11.1",
+  "engines": {
+    "node": ">=22"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": ["esbuild"]
+  },
+  "scripts": {
+    "build:packages": "corepack pnpm --filter @gideondb/contracts build && corepack pnpm --filter @gideondb/dialects build && corepack pnpm --filter @gideondb/driver-host build",
+    "dev": "corepack pnpm --filter @gideondb/desktop dev",
+    "test": "corepack pnpm --filter @gideondb/desktop test && corepack pnpm --filter @gideondb/driver-host test && node scripts/with-cargo.mjs cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml",
+    "build": "corepack pnpm --filter @gideondb/desktop build",
+    "installer:root": "node scripts/copy-installer-to-root.mjs"
+  }
+}

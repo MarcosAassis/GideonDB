@@ -1,0 +1,895 @@
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use rusqlite::{params, Connection, OptionalExtension};
+use serde::Serialize;
+
+use crate::error::AppError;
+use crate::models::{AppSettings, Engine, HistoryEntry, ScriptEntry, ThemePreference, UpdateSettingsRequest};
+
+const THEME: &str = "theme";
+const CONNECT_TIMEOUT: &str = "connect_timeout_secs";
+const STATEMENT_TIMEOUT: &str = "statement_timeout_secs";
+const SIDEBAR_WIDTH: &str = "sidebar_width";
+
+const SELECT_CONNECTION: &str = "
+    SELECT id, group_id, name, engine, host, port, database_name, schema_name,
+           service_name, sid, connection_mode, username, ssl_mode, auth_mode,
+           encrypt, trust_server_certificate, read_only, connect_timeout_secs,
+           statement_timeout_secs, password_stored, created_at, updated_at
+    FROM connections
+";
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GroupRecord {
+    pub id: String,
+    pub name: String,
+    pub sort_order: i64,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConnectionRecord {
+    pub id: String,
+    pub group_id: Option<String>,
+    pub name: String,
+    pub engine: String,
+    pub host: String,
+    pub port: i64,
+    pub database_name: Option<String>,
+    pub schema_name: Option<String>,
+    pub service_name: Option<String>,
+    pub sid: Option<String>,
+    pub connection_mode: Option<String>,
+    pub username: String,
+    pub ssl_mode: Option<String>,
+    pub auth_mode: Option<String>,
+    pub encrypt: bool,
+    pub trust_server_certificate: bool,
+    pub read_only: bool,
+    pub connect_timeout_secs: i64,
+    pub statement_timeout_secs: i64,
+    pub password_stored: bool,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+pub struct Database {
+    conn: Connection,
+    path: PathBuf,
+}
+
+impl Database {
+    pub fn open(path: &Path) -> Result<Self, AppError> {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let conn = Connection::open(path)?;
+        let mut database = Self {
+            conn,
+            path: path.to_path_buf(),
+        };
+        database.initialize()?;
+        Ok(database)
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    fn initialize(&mut self) -> Result<(), AppError> {
+        self.conn.busy_timeout(Duration::from_secs(3))?;
+        self.conn.execute_batch(
+            "
+            PRAGMA foreign_keys = ON;
+            CREATE TABLE IF NOT EXISTS schema_migrations (
+                version INTEGER PRIMARY KEY
+            );
+            ",
+        )?;
+        let version: i64 = self.conn.query_row(
+            "SELECT COALESCE(MAX(version), 0) FROM schema_migrations",
+            [],
+            |row| row.get(0),
+        )?;
+        if version < 1 {
+            let tx = self.conn.transaction()?;
+            tx.execute_batch(include_str!("schema.sql"))?;
+            tx.execute("INSERT INTO schema_migrations (version) VALUES (1)", [])?;
+            tx.commit()?;
+        }
+        if version < 2 {
+            let tx = self.conn.transaction()?;
+            tx.execute_batch(
+                "
+                CREATE TABLE IF NOT EXISTS query_history (
+                    id TEXT PRIMARY KEY,
+                    connection_id TEXT,
+                    connection_name TEXT NOT NULL,
+                    engine TEXT NOT NULL,
+                    sql TEXT NOT NULL,
+                    status TEXT NOT NULL CHECK (status IN ('ok', 'error', 'cancelled')),
+                    row_count INTEGER,
+                    duration_ms INTEGER,
+                    error_message TEXT,
+                    created_at TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS query_history_created ON query_history (created_at DESC);
+                INSERT INTO schema_migrations (version) VALUES (2);
+                ",
+            )?;
+            tx.commit()?;
+        }
+        if version < 3 {
+            let tx = self.conn.transaction()?;
+            tx.execute_batch(
+                "
+                CREATE TABLE IF NOT EXISTS favorites (
+                    connection_id TEXT PRIMARY KEY,
+                    created_at TEXT NOT NULL,
+                    FOREIGN KEY (connection_id) REFERENCES connections(id) ON DELETE CASCADE
+                );
+                CREATE TABLE IF NOT EXISTS scripts (
+                    id TEXT PRIMARY KEY,
+                    name TEXT NOT NULL,
+                    engine TEXT NOT NULL,
+                    connection_id TEXT,
+                    sql TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS scripts_updated ON scripts (updated_at DESC);
+                INSERT INTO schema_migrations (version) VALUES (3);
+                ",
+            )?;
+            tx.commit()?;
+        }
+        if version < 4 {
+            let tx = self.conn.transaction()?;
+            tx.execute_batch(
+                "
+                ALTER TABLE scripts ADD COLUMN favorite INTEGER NOT NULL DEFAULT 0;
+                INSERT INTO schema_migrations (version) VALUES (4);
+                ",
+            )?;
+            tx.commit()?;
+        }
+        if version < 5 {
+            let tx = self.conn.transaction()?;
+            tx.execute_batch(
+                "
+                ALTER TABLE query_history ADD COLUMN database_name TEXT;
+                ALTER TABLE scripts ADD COLUMN database_name TEXT;
+                INSERT INTO schema_migrations (version) VALUES (5);
+                ",
+            )?;
+            tx.commit()?;
+        }
+        Ok(())
+    }
+
+    pub fn list_groups(&self) -> Result<Vec<GroupRecord>, AppError> {
+        let mut statement = self.conn.prepare(
+            "SELECT id, name, sort_order, created_at, updated_at
+             FROM connection_groups
+             ORDER BY sort_order, name COLLATE NOCASE",
+        )?;
+        let rows = statement.query_map([], read_group)?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(AppError::from)
+    }
+
+    pub fn group_exists(&self, id: &str) -> Result<bool, AppError> {
+        let found: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT id FROM connection_groups WHERE id = ?1",
+                [id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        Ok(found.is_some())
+    }
+
+    pub fn next_group_order(&self) -> Result<i64, AppError> {
+        let order: i64 = self.conn.query_row(
+            "SELECT COALESCE(MAX(sort_order), 0) + 1 FROM connection_groups",
+            [],
+            |row| row.get(0),
+        )?;
+        Ok(order)
+    }
+
+    pub fn insert_group(&self, group: &GroupRecord) -> Result<(), AppError> {
+        self.conn.execute(
+            "INSERT INTO connection_groups (id, name, sort_order, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![group.id, group.name, group.sort_order, group.created_at, group.updated_at],
+        )?;
+        Ok(())
+    }
+
+    pub fn rename_group(&self, id: &str, name: &str, updated_at: &str) -> Result<bool, AppError> {
+        let changed = self.conn.execute(
+            "UPDATE connection_groups SET name = ?1, updated_at = ?2 WHERE id = ?3",
+            params![name, updated_at, id],
+        )?;
+        Ok(changed > 0)
+    }
+
+    pub fn delete_group(&self, id: &str) -> Result<bool, AppError> {
+        let changed = self.conn.execute("DELETE FROM connection_groups WHERE id = ?1", [id])?;
+        Ok(changed > 0)
+    }
+
+    pub fn list_connections(&self) -> Result<Vec<ConnectionRecord>, AppError> {
+        let mut statement = self
+            .conn
+            .prepare(&format!("{SELECT_CONNECTION} ORDER BY name COLLATE NOCASE"))?;
+        let rows = statement.query_map([], read_connection)?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(AppError::from)
+    }
+
+    pub fn get_connection(&self, id: &str) -> Result<Option<ConnectionRecord>, AppError> {
+        let mut statement = self.conn.prepare(&format!("{SELECT_CONNECTION} WHERE id = ?1"))?;
+        let mut rows = statement.query([id])?;
+        if let Some(row) = rows.next()? {
+            Ok(Some(read_connection(row)?))
+        } else {
+            Ok(None)
+        }
+    }
+
+    pub fn insert_connection(&self, connection: &ConnectionRecord) -> Result<(), AppError> {
+        let encrypt = i64::from(connection.encrypt);
+        let trust = i64::from(connection.trust_server_certificate);
+        let read_only = i64::from(connection.read_only);
+        let stored = i64::from(connection.password_stored);
+        self.conn.execute(
+            "INSERT INTO connections (
+                id, group_id, name, engine, host, port, database_name, schema_name,
+                service_name, sid, connection_mode, username, ssl_mode, auth_mode,
+                encrypt, trust_server_certificate, read_only, connect_timeout_secs,
+                statement_timeout_secs, password_stored, created_at, updated_at
+             ) VALUES (
+                ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8,
+                ?9, ?10, ?11, ?12, ?13, ?14,
+                ?15, ?16, ?17, ?18,
+                ?19, ?20, ?21, ?22
+             )",
+            params![
+                connection.id,
+                connection.group_id,
+                connection.name,
+                connection.engine,
+                connection.host,
+                connection.port,
+                connection.database_name,
+                connection.schema_name,
+                connection.service_name,
+                connection.sid,
+                connection.connection_mode,
+                connection.username,
+                connection.ssl_mode,
+                connection.auth_mode,
+                encrypt,
+                trust,
+                read_only,
+                connection.connect_timeout_secs,
+                connection.statement_timeout_secs,
+                stored,
+                connection.created_at,
+                connection.updated_at,
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn update_connection(&self, connection: &ConnectionRecord) -> Result<bool, AppError> {
+        let changed = self.conn.execute(
+            "UPDATE connections SET
+                group_id = ?1,
+                name = ?2,
+                engine = ?3,
+                host = ?4,
+                port = ?5,
+                database_name = ?6,
+                schema_name = ?7,
+                service_name = ?8,
+                sid = ?9,
+                connection_mode = ?10,
+                username = ?11,
+                ssl_mode = ?12,
+                auth_mode = ?13,
+                encrypt = ?14,
+                trust_server_certificate = ?15,
+                read_only = ?16,
+                connect_timeout_secs = ?17,
+                statement_timeout_secs = ?18,
+                password_stored = ?19,
+                updated_at = ?20
+             WHERE id = ?21",
+            params![
+                connection.group_id,
+                connection.name,
+                connection.engine,
+                connection.host,
+                connection.port,
+                connection.database_name,
+                connection.schema_name,
+                connection.service_name,
+                connection.sid,
+                connection.connection_mode,
+                connection.username,
+                connection.ssl_mode,
+                connection.auth_mode,
+                i64::from(connection.encrypt),
+                i64::from(connection.trust_server_certificate),
+                i64::from(connection.read_only),
+                connection.connect_timeout_secs,
+                connection.statement_timeout_secs,
+                i64::from(connection.password_stored),
+                connection.updated_at,
+                connection.id,
+            ],
+        )?;
+        Ok(changed > 0)
+    }
+
+    pub fn delete_connection(&self, id: &str) -> Result<bool, AppError> {
+        let changed = self.conn.execute("DELETE FROM connections WHERE id = ?1", [id])?;
+        Ok(changed > 0)
+    }
+
+    pub fn load_settings(&self) -> Result<AppSettings, AppError> {
+        Ok(AppSettings {
+            theme: match self.setting(THEME)?.as_deref() {
+                Some("dark") => ThemePreference::Dark,
+                Some("light") => ThemePreference::Light,
+                _ => ThemePreference::System,
+            },
+            connect_timeout_secs: self.clamped(CONNECT_TIMEOUT, 15, 1, 120)?,
+            statement_timeout_secs: self.clamped(STATEMENT_TIMEOUT, 30, 1, 3600)?,
+            sidebar_width: self.clamped(SIDEBAR_WIDTH, 300, 240, 480)?,
+        })
+    }
+
+    pub fn save_settings(&self, input: &UpdateSettingsRequest) -> Result<AppSettings, AppError> {
+        if let Some(theme) = input.theme {
+            self.set_setting(THEME, theme.as_str())?;
+        }
+        if let Some(value) = input.connect_timeout_secs {
+            if !(1..=120).contains(&value) {
+                return Err(AppError::message(
+                    "O timeout de conexão precisa estar entre 1 e 120 segundos.",
+                ));
+            }
+            self.set_setting(CONNECT_TIMEOUT, &value.to_string())?;
+        }
+        if let Some(value) = input.statement_timeout_secs {
+            if !(1..=3600).contains(&value) {
+                return Err(AppError::message(
+                    "O timeout de comando precisa estar entre 1 e 3600 segundos.",
+                ));
+            }
+            self.set_setting(STATEMENT_TIMEOUT, &value.to_string())?;
+        }
+        if let Some(value) = input.sidebar_width {
+            if !(240..=480).contains(&value) {
+                return Err(AppError::message(
+                    "A largura da barra lateral precisa estar entre 240 e 480 pixels.",
+                ));
+            }
+            self.set_setting(SIDEBAR_WIDTH, &value.to_string())?;
+        }
+        self.load_settings()
+    }
+
+    fn setting(&self, key: &str) -> Result<Option<String>, AppError> {
+        self.conn
+            .query_row("SELECT value FROM settings WHERE key = ?1", [key], |row| row.get(0))
+            .optional()
+            .map_err(AppError::from)
+    }
+
+    fn set_setting(&self, key: &str, value: &str) -> Result<(), AppError> {
+        self.conn.execute(
+            "INSERT INTO settings (key, value) VALUES (?1, ?2)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![key, value],
+        )?;
+        Ok(())
+    }
+
+    fn clamped(&self, key: &str, default: u32, min: u32, max: u32) -> Result<u32, AppError> {
+        let Some(raw) = self.setting(key)? else {
+            return Ok(default);
+        };
+        let parsed = raw.parse::<u32>().unwrap_or(default);
+        Ok(parsed.clamp(min, max))
+    }
+}
+
+fn read_group(row: &rusqlite::Row<'_>) -> rusqlite::Result<GroupRecord> {
+    Ok(GroupRecord {
+        id: row.get(0)?,
+        name: row.get(1)?,
+        sort_order: row.get(2)?,
+        created_at: row.get(3)?,
+        updated_at: row.get(4)?,
+    })
+}
+
+fn read_connection(row: &rusqlite::Row<'_>) -> rusqlite::Result<ConnectionRecord> {
+    Ok(ConnectionRecord {
+        id: row.get(0)?,
+        group_id: row.get(1)?,
+        name: row.get(2)?,
+        engine: row.get(3)?,
+        host: row.get(4)?,
+        port: row.get(5)?,
+        database_name: row.get(6)?,
+        schema_name: row.get(7)?,
+        service_name: row.get(8)?,
+        sid: row.get(9)?,
+        connection_mode: row.get(10)?,
+        username: row.get(11)?,
+        ssl_mode: row.get(12)?,
+        auth_mode: row.get(13)?,
+        encrypt: row.get::<_, i64>(14)? != 0,
+        trust_server_certificate: row.get::<_, i64>(15)? != 0,
+        read_only: row.get::<_, i64>(16)? != 0,
+        connect_timeout_secs: row.get(17)?,
+        statement_timeout_secs: row.get(18)?,
+        password_stored: row.get::<_, i64>(19)? != 0,
+        created_at: row.get(20)?,
+        updated_at: row.get(21)?,
+    })
+}
+
+pub struct NewHistory<'a> {
+    pub id: &'a str,
+    pub connection_id: &'a str,
+    pub connection_name: &'a str,
+    pub engine: &'a str,
+    pub database: Option<&'a str>,
+    pub sql: &'a str,
+    pub status: &'a str,
+    pub row_count: Option<i64>,
+    pub duration_ms: Option<i64>,
+    pub error_message: Option<&'a str>,
+    pub created_at: &'a str,
+}
+
+impl Database {
+    pub fn insert_history(&self, entry: &NewHistory<'_>) -> Result<(), AppError> {
+        self.conn.execute(
+            "INSERT INTO query_history (
+                id, connection_id, connection_name, engine, sql, status,
+                row_count, duration_ms, error_message, created_at, database_name
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+            params![
+                entry.id,
+                entry.connection_id,
+                entry.connection_name,
+                entry.engine,
+                entry.sql,
+                entry.status,
+                entry.row_count,
+                entry.duration_ms,
+                entry.error_message,
+                entry.created_at,
+                entry.database,
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn list_history(&self, limit: i64) -> Result<Vec<HistoryEntry>, AppError> {
+        let cap = limit.clamp(1, 200);
+        let mut statement = self.conn.prepare(
+            "SELECT id, connection_id, connection_name, engine, sql, status,
+                    row_count, duration_ms, error_message, created_at, database_name
+             FROM query_history
+             ORDER BY created_at DESC, rowid DESC
+             LIMIT ?1",
+        )?;
+        let rows = statement.query_map([cap], |row| {
+            let engine_name: String = row.get(3)?;
+            let engine = Engine::parse(&engine_name).map_err(|_| {
+                rusqlite::Error::InvalidColumnType(3, "engine".to_string(), rusqlite::types::Type::Text)
+            })?;
+            Ok(HistoryEntry {
+                id: row.get(0)?,
+                connection_id: row.get(1)?,
+                connection_name: row.get(2)?,
+                engine,
+                sql: row.get(4)?,
+                status: row.get(5)?,
+                row_count: row.get(6)?,
+                duration_ms: row.get(7)?,
+                error_message: row.get(8)?,
+                created_at: row.get(9)?,
+                database: row.get(10)?,
+            })
+        })?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(AppError::from)
+    }
+
+    pub fn clear_history(&self) -> Result<(), AppError> {
+        self.conn.execute("DELETE FROM query_history", [])?;
+        Ok(())
+    }
+
+    pub fn list_favorites(&self) -> Result<Vec<String>, AppError> {
+        let mut statement = self.conn.prepare(
+            "SELECT connection_id FROM favorites ORDER BY created_at, connection_id",
+        )?;
+        let rows = statement.query_map([], |row| row.get(0))?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(AppError::from)
+    }
+
+    pub fn set_favorite(&self, connection_id: &str, created_at: &str, favorite: bool) -> Result<(), AppError> {
+        if favorite {
+            self.conn.execute(
+                "INSERT INTO favorites (connection_id, created_at) VALUES (?1, ?2)
+                 ON CONFLICT(connection_id) DO NOTHING",
+                params![connection_id, created_at],
+            )?;
+        } else {
+            self.conn.execute("DELETE FROM favorites WHERE connection_id = ?1", [connection_id])?;
+        }
+        Ok(())
+    }
+
+    pub fn list_scripts(&self, limit: i64) -> Result<Vec<ScriptEntry>, AppError> {
+        let cap = limit.clamp(1, 200);
+        let mut statement = self.conn.prepare(
+            "SELECT id, name, engine, connection_id, sql, favorite, created_at, updated_at, database_name
+             FROM scripts
+             ORDER BY updated_at DESC, name COLLATE NOCASE
+             LIMIT ?1",
+        )?;
+        let rows = statement.query_map([cap], |row| {
+            let engine_name: String = row.get(2)?;
+            let engine = Engine::parse(&engine_name).map_err(|_| {
+                rusqlite::Error::InvalidColumnType(2, "engine".to_string(), rusqlite::types::Type::Text)
+            })?;
+            let favorite: i64 = row.get(5)?;
+            Ok(ScriptEntry {
+                id: row.get(0)?,
+                name: row.get(1)?,
+                engine,
+                connection_id: row.get(3)?,
+                sql: row.get(4)?,
+                favorite: favorite != 0,
+                created_at: row.get(6)?,
+                updated_at: row.get(7)?,
+                database: row.get(8)?,
+            })
+        })?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(AppError::from)
+    }
+
+    pub fn save_script(&self, mut script: ScriptEntry) -> Result<ScriptEntry, AppError> {
+        let (favorite, created_at) = self.conn.query_row(
+            "INSERT INTO scripts (id, name, engine, connection_id, sql, favorite, created_at, updated_at, database_name)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+             ON CONFLICT(id) DO UPDATE SET
+                name = excluded.name,
+                engine = excluded.engine,
+                connection_id = excluded.connection_id,
+                sql = excluded.sql,
+                favorite = scripts.favorite OR excluded.favorite,
+                updated_at = excluded.updated_at,
+                database_name = excluded.database_name
+             RETURNING favorite, created_at",
+            params![
+                script.id,
+                script.name,
+                script.engine.as_str(),
+                script.connection_id,
+                script.sql,
+                script.favorite,
+                script.created_at,
+                script.updated_at,
+                script.database,
+            ],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
+        script.favorite = favorite;
+        script.created_at = created_at;
+        Ok(script)
+    }
+
+    pub fn set_script_favorite(&self, id: &str, favorite: bool) -> Result<bool, AppError> {
+        let changed = self.conn.execute(
+            "UPDATE scripts SET favorite = ?1 WHERE id = ?2",
+            params![favorite, id],
+        )?;
+        Ok(changed > 0)
+    }
+
+    pub fn delete_script(&self, id: &str) -> Result<bool, AppError> {
+        let changed = self.conn.execute("DELETE FROM scripts WHERE id = ?1", [id])?;
+        Ok(changed > 0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Connection, Database, Engine, NewHistory, ScriptEntry};
+
+    #[test]
+    fn migra_v4_sem_perder_historico_ou_script_favorito() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("v4.sqlite");
+        let legacy = Connection::open(&path).unwrap();
+        legacy
+            .execute_batch(
+                "
+                CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY);
+                INSERT INTO schema_migrations VALUES (1), (2), (3), (4);
+                CREATE TABLE query_history (
+                    id TEXT PRIMARY KEY, connection_id TEXT, connection_name TEXT NOT NULL,
+                    engine TEXT NOT NULL, sql TEXT NOT NULL,
+                    status TEXT NOT NULL CHECK (status IN ('ok', 'error', 'cancelled')),
+                    row_count INTEGER, duration_ms INTEGER, error_message TEXT, created_at TEXT NOT NULL
+                );
+                CREATE INDEX query_history_created ON query_history (created_at DESC);
+                CREATE TABLE scripts (
+                    id TEXT PRIMARY KEY, name TEXT NOT NULL, engine TEXT NOT NULL, connection_id TEXT,
+                    sql TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+                    favorite INTEGER NOT NULL DEFAULT 0
+                );
+                CREATE INDEX scripts_updated ON scripts (updated_at DESC);
+                INSERT INTO query_history VALUES (
+                    'h1', 'c1', 'Local', 'sqlserver', 'select 1', 'ok', 1, 4, NULL, '2026-12-08T12:00:00Z'
+                );
+                INSERT INTO scripts VALUES (
+                    's1', 'Pedidos', 'sqlserver', 'c1', 'select 2',
+                    '2026-12-08T12:00:00Z', '2026-12-08T12:05:00Z', 1
+                );
+                ",
+            )
+            .unwrap();
+        drop(legacy);
+
+        // A segunda abertura também verifica que a migração não é reaplicada.
+        for _ in 0..2 {
+            let database = Database::open(&path).unwrap();
+            let history = database.list_history(200).unwrap();
+            assert_eq!(history.len(), 1);
+            assert_eq!(history[0].sql, "select 1");
+            assert_eq!(history[0].connection_id.as_deref(), Some("c1"));
+            assert_eq!(history[0].database, None);
+            assert!(serde_json::to_value(&history[0]).unwrap()["database"].is_null());
+
+            let scripts = database.list_scripts(200).unwrap();
+            assert_eq!(scripts.len(), 1);
+            assert_eq!(scripts[0].sql, "select 2");
+            assert_eq!(scripts[0].connection_id.as_deref(), Some("c1"));
+            assert!(scripts[0].favorite);
+            assert_eq!(scripts[0].database, None);
+            assert!(serde_json::to_value(&scripts[0]).unwrap()["database"].is_null());
+        }
+    }
+
+    #[test]
+    fn persiste_banco_opcional_do_historico_em_disco() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("test.sqlite");
+        let database = Database::open(&path).unwrap();
+        let cases = [
+            ("h1", "ok", Some("Vendas 2026")),
+            ("h2", "error", Some("Auditoria")),
+            ("h3", "cancelled", Some("Estoque")),
+            ("h4", "ok", None),
+        ];
+        for (id, status, selected) in cases {
+            database
+                .insert_history(&NewHistory {
+                    id,
+                    connection_id: "c1",
+                    connection_name: "Local",
+                    engine: "sqlserver",
+                    database: selected,
+                    sql: "select 1",
+                    status,
+                    row_count: None,
+                    duration_ms: Some(4),
+                    error_message: None,
+                    created_at: "2026-12-08T12:00:00Z",
+                })
+                .unwrap();
+        }
+        drop(database);
+
+        let database = Database::open(&path).unwrap();
+        let rows = database.list_history(200).unwrap();
+        assert_eq!(rows.len(), cases.len());
+        for (id, status, selected) in cases {
+            let entry = rows.iter().find(|row| row.id == id).unwrap();
+            assert_eq!(entry.status, status);
+            assert_eq!(entry.database.as_deref(), selected);
+            assert_eq!(serde_json::to_value(entry).unwrap()["database"], serde_json::json!(selected));
+        }
+    }
+
+    #[test]
+    fn salva_banco_e_atualiza_script_sem_limpar_favorito() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("test.sqlite");
+        let database = Database::open(&path).unwrap();
+        let created_at = "2026-12-08T12:00:00Z";
+        let script = ScriptEntry {
+            id: "s1".into(),
+            name: "Pedidos".into(),
+            engine: Engine::SqlServer,
+            connection_id: Some("c1".into()),
+            database: Some("Vendas".into()),
+            sql: "select 1".into(),
+            favorite: true,
+            created_at: created_at.into(),
+            updated_at: created_at.into(),
+        };
+        let saved = database.save_script(script).unwrap();
+        assert!(saved.favorite);
+        assert_eq!(saved.database.as_deref(), Some("Vendas"));
+
+        let updated = database
+            .save_script(ScriptEntry {
+                database: Some("Vendas 2026".into()),
+                favorite: false,
+                sql: "select 2".into(),
+                created_at: "2026-12-08T12:05:00Z".into(),
+                updated_at: "2026-12-08T12:05:00Z".into(),
+                ..saved
+            })
+            .unwrap();
+        assert!(updated.favorite);
+        assert_eq!(updated.created_at, created_at);
+        drop(database);
+
+        let database = Database::open(&path).unwrap();
+        let rows = database.list_scripts(200).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert!(rows[0].favorite);
+        assert_eq!(rows[0].sql, "select 2");
+        assert_eq!(rows[0].database.as_deref(), Some("Vendas 2026"));
+        assert_eq!(serde_json::to_value(&rows[0]).unwrap()["database"], "Vendas 2026");
+
+        let cleared = database
+            .save_script(ScriptEntry {
+                database: None,
+                favorite: false,
+                ..updated
+            })
+            .unwrap();
+        assert!(cleared.favorite);
+        assert_eq!(database.list_scripts(200).unwrap()[0].database, None);
+    }
+
+    #[test]
+    fn tabela_de_conexoes_nao_tem_coluna_de_senha() {
+        let dir = tempfile::tempdir().unwrap();
+        let database = Database::open(&dir.path().join("test.sqlite")).unwrap();
+        let mut statement = database.conn.prepare("PRAGMA table_info(connections)").unwrap();
+        let names: Vec<String> = statement
+            .query_map([], |row| row.get::<_, String>(1))
+            .unwrap()
+            .map(|name| name.unwrap())
+            .collect();
+        assert!(names.iter().any(|name| name == "password_stored"));
+        assert!(names.iter().all(|name| {
+            name == "password_stored" || !name.to_lowercase().contains("password")
+        }));
+    }
+
+    #[test]
+    fn historico_guarda_o_sql_e_nao_tem_coluna_de_senha() {
+        let dir = tempfile::tempdir().unwrap();
+        let database = Database::open(&dir.path().join("test.sqlite")).unwrap();
+        let mut statement = database.conn.prepare("PRAGMA table_info(query_history)").unwrap();
+        let names: Vec<String> = statement
+            .query_map([], |row| row.get::<_, String>(1))
+            .unwrap()
+            .map(|name| name.unwrap())
+            .collect();
+        assert!(names.iter().all(|name| !name.to_lowercase().contains("password")));
+        database
+            .insert_history(&NewHistory {
+                id: "h1",
+                connection_id: "c1",
+                connection_name: "Local",
+                engine: "postgres",
+                database: None,
+                sql: "select 1",
+                status: "ok",
+                row_count: Some(1),
+                duration_ms: Some(4),
+                error_message: None,
+                created_at: "2026-12-08T12:00:00Z",
+            })
+            .unwrap();
+        let rows = database.list_history(200).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].sql, "select 1");
+        assert_eq!(rows[0].status, "ok");
+        database.clear_history().unwrap();
+        assert!(database.list_history(200).unwrap().is_empty());
+    }
+
+    #[test]
+    fn favorito_e_script_nao_guardam_senha() {
+        let dir = tempfile::tempdir().unwrap();
+        let database = Database::open(&dir.path().join("test.sqlite")).unwrap();
+        for table in ["favorites", "scripts"] {
+            let mut statement = database
+                .conn
+                .prepare(&format!("PRAGMA table_info({table})"))
+                .unwrap();
+            let names: Vec<String> = statement
+                .query_map([], |row| row.get::<_, String>(1))
+                .unwrap()
+                .map(|name| name.unwrap())
+                .collect();
+            assert!(names.iter().all(|name| !name.to_lowercase().contains("password")));
+        }
+        database
+            .conn
+            .execute(
+                "INSERT INTO connections (
+                    id, group_id, name, engine, host, port, database_name, schema_name,
+                    service_name, sid, connection_mode, username, ssl_mode, auth_mode,
+                    encrypt, trust_server_certificate, read_only, connect_timeout_secs,
+                    statement_timeout_secs, password_stored, created_at, updated_at
+                 ) VALUES (
+                    'c1', NULL, 'Local', 'postgres', 'localhost', 5432, 'app', 'public',
+                    NULL, NULL, NULL, 'app', 'disable', NULL,
+                    0, 0, 0, 15, 30, 0, '2026-12-08T12:00:00Z', '2026-12-08T12:00:00Z'
+                 )",
+                [],
+            )
+            .unwrap();
+        database
+            .set_favorite("c1", "2026-12-08T12:00:00Z", true)
+            .unwrap();
+        assert_eq!(database.list_favorites().unwrap(), vec!["c1".to_string()]);
+        database.set_favorite("c1", "2026-12-08T12:00:00Z", false).unwrap();
+        assert!(database.list_favorites().unwrap().is_empty());
+
+        let script = ScriptEntry {
+            id: "s1".to_string(),
+            name: "Pedidos".to_string(),
+            engine: Engine::Postgres,
+            connection_id: Some("c1".to_string()),
+            database: None,
+            sql: "select 1".to_string(),
+            favorite: false,
+            created_at: "2026-12-08T12:00:00Z".to_string(),
+            updated_at: "2026-12-08T12:00:00Z".to_string(),
+        };
+        let script = database.save_script(script).unwrap();
+        assert!(database.set_script_favorite("s1", true).unwrap());
+        let again = ScriptEntry {
+            name: "Pedidos do dia".to_string(),
+            sql: "select 2".to_string(),
+            updated_at: "2026-12-08T12:05:00Z".to_string(),
+            ..script
+        };
+        database.save_script(again).unwrap();
+        let rows = database.list_scripts(200).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].name, "Pedidos do dia");
+        assert_eq!(rows[0].sql, "select 2");
+        assert!(rows[0].favorite);
+        assert!(database.set_script_favorite("s1", false).unwrap());
+        assert!(!database.list_scripts(200).unwrap()[0].favorite);
+        assert!(!database.set_script_favorite("ausente", true).unwrap());
+        assert!(database.delete_script("s1").unwrap());
+        assert!(database.list_scripts(200).unwrap().is_empty());
+    }
+}

@@ -1,0 +1,12 @@
+{
+  "build": {
+    "beforeBuildCommand": "corepack pnpm build:prepare && corepack pnpm build:driver-host"
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis"],
+    "resources": {
+      "target/installer/driver-host": "driver-host/"
+    }
+  }
+}

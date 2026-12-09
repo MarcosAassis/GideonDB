@@ -1,0 +1,663 @@
+use std::sync::Arc;
+use std::time::Duration;
+
+use serde_json::Value;
+use tauri::{AppHandle, Manager, State};
+
+use crate::connection_service::{self, PreparedSession};
+use crate::db::{ConnectionRecord, GroupRecord};
+use crate::driver_host::DriverHost;
+use crate::error::AppError;
+use crate::models::{
+    AppPaths, AppSettings, CancelSqlRequest, Catalog, ConnectRequest, DatabaseCatalogRequest, Engine, ExecuteSqlRequest,
+    FetchPageRequest,
+    FavoriteRequest, HistoryEntry, QueryPage, SaveConnectionRequest, SaveScriptRequest, ScriptEntry,
+    TableColumnsRequest, TestConnectionResult, UpdateSettingsRequest,
+};
+use crate::AppState;
+
+fn lock_db(db: &Arc<std::sync::Mutex<crate::db::Database>>) -> Result<std::sync::MutexGuard<'_, crate::db::Database>, AppError> {
+    db.lock()
+        .map_err(|_| AppError::message("O banco local está ocupado."))
+}
+
+async fn block<T: Send + 'static>(
+    job: impl FnOnce() -> Result<T, AppError> + Send + 'static,
+) -> Result<T, AppError> {
+    tauri::async_runtime::spawn_blocking(job)
+        .await
+        .map_err(|_| AppError::message("Falha interna ao executar a operação."))?
+}
+
+fn parse_test_result(value: Value) -> Result<TestConnectionResult, AppError> {
+    let server_version = value
+        .get("serverVersion")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    if server_version.is_empty() {
+        return Err(AppError::message("O banco não informou a versão."));
+    }
+    let latency_ms = value.get("latencyMs").and_then(Value::as_u64).unwrap_or(0);
+    Ok(TestConnectionResult {
+        server_version,
+        latency_ms,
+    })
+}
+
+fn run_session(host: &DriverHost, method: &str, prepared: PreparedSession, connection_id: Option<&str>) -> Result<TestConnectionResult, AppError> {
+    let timeout = Duration::from_secs(u64::from(prepared.connect_timeout_secs) + 10);
+    let params = prepared.into_params(connection_id);
+    let value = host.call(method, params, timeout)?;
+    parse_test_result(value)
+}
+
+#[tauri::command]
+pub async fn list_groups(state: State<'_, AppState>) -> Result<Vec<GroupRecord>, AppError> {
+    let db = Arc::clone(&state.db);
+    block(move || lock_db(&db)?.list_groups()).await
+}
+
+#[tauri::command]
+pub async fn create_group(state: State<'_, AppState>, name: String) -> Result<GroupRecord, AppError> {
+    let db = Arc::clone(&state.db);
+    block(move || {
+        let guard = lock_db(&db)?;
+        connection_service::create_group(&guard, &name)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn rename_group(
+    state: State<'_, AppState>,
+    id: String,
+    name: String,
+) -> Result<GroupRecord, AppError> {
+    let db = Arc::clone(&state.db);
+    block(move || {
+        let guard = lock_db(&db)?;
+        connection_service::rename_group(&guard, &id, &name)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn delete_group(state: State<'_, AppState>, id: String) -> Result<(), AppError> {
+    let db = Arc::clone(&state.db);
+    block(move || {
+        let guard = lock_db(&db)?;
+        connection_service::delete_group(&guard, &id)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn list_connections(state: State<'_, AppState>) -> Result<Vec<ConnectionRecord>, AppError> {
+    let db = Arc::clone(&state.db);
+    block(move || lock_db(&db)?.list_connections()).await
+}
+
+#[tauri::command]
+pub async fn save_connection(
+    state: State<'_, AppState>,
+    input: SaveConnectionRequest,
+) -> Result<ConnectionRecord, AppError> {
+    let db = Arc::clone(&state.db);
+    let secrets = Arc::clone(&state.secrets);
+    block(move || {
+        let guard = lock_db(&db)?;
+        connection_service::save_connection(&guard, secrets.as_ref(), input)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn delete_connection(state: State<'_, AppState>, id: String) -> Result<(), AppError> {
+    let db = Arc::clone(&state.db);
+    let secrets = Arc::clone(&state.secrets);
+    let host = Arc::clone(&state.host);
+    block(move || {
+        let engine = {
+            let guard = lock_db(&db)?;
+            guard.get_connection(&id)?.map(|record| record.engine)
+        };
+        if let Some(engine) = engine {
+            if host.is_running() {
+                let _ = host.call(
+                    "disconnect",
+                    serde_json::json!({ "engine": engine, "connectionId": id }),
+                    Duration::from_secs(8),
+                );
+            }
+        }
+        let guard = lock_db(&db)?;
+        connection_service::delete_connection(&guard, secrets.as_ref(), &id)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn duplicate_connection(
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<ConnectionRecord, AppError> {
+    let db = Arc::clone(&state.db);
+    let secrets = Arc::clone(&state.secrets);
+    block(move || {
+        let guard = lock_db(&db)?;
+        connection_service::duplicate_connection(&guard, secrets.as_ref(), &id)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn test_connection(
+    state: State<'_, AppState>,
+    input: SaveConnectionRequest,
+) -> Result<TestConnectionResult, AppError> {
+    let secrets = Arc::clone(&state.secrets);
+    let host = Arc::clone(&state.host);
+    block(move || {
+        let prepared = connection_service::prepare_test(secrets.as_ref(), input)?;
+        run_session(host.as_ref(), "testConnection", prepared, None)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn connect_connection(
+    state: State<'_, AppState>,
+    request: ConnectRequest,
+) -> Result<TestConnectionResult, AppError> {
+    let db = Arc::clone(&state.db);
+    let secrets = Arc::clone(&state.secrets);
+    let host = Arc::clone(&state.host);
+    block(move || {
+        let record = {
+            let guard = lock_db(&db)?;
+            guard
+                .get_connection(&request.id)?
+                .ok_or_else(|| AppError::message("Conexão não encontrada."))?
+        };
+        let id = record.id.clone();
+        let prepared = connection_service::prepare_connect(secrets.as_ref(), &record, request.password)?;
+        run_session(host.as_ref(), "connect", prepared, Some(&id))
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn disconnect_connection(state: State<'_, AppState>, id: String) -> Result<(), AppError> {
+    let db = Arc::clone(&state.db);
+    let host = Arc::clone(&state.host);
+    block(move || {
+        let record = {
+            let guard = lock_db(&db)?;
+            guard
+                .get_connection(&id)?
+                .ok_or_else(|| AppError::message("Conexão não encontrada."))?
+        };
+        if !host.is_running() {
+            return Ok(());
+        }
+        host.call(
+            "disconnect",
+            serde_json::json!({ "engine": record.engine, "connectionId": record.id }),
+            Duration::from_secs(8),
+        )?;
+        Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn active_sessions(state: State<'_, AppState>) -> Result<Vec<String>, AppError> {
+    let host = Arc::clone(&state.host);
+    block(move || {
+        if !host.is_running() {
+            return Ok(Vec::new());
+        }
+        match host.call("listSessions", serde_json::json!({}), Duration::from_secs(5)) {
+            Ok(value) => Ok(value
+                .get("connectionIds")
+                .and_then(Value::as_array)
+                .map(|ids| {
+                    ids.iter()
+                        .filter_map(|id| id.as_str().map(str::to_string))
+                        .collect()
+                })
+                .unwrap_or_default()),
+            Err(error) => {
+                tracing::warn!(%error, "falha ao listar sessões");
+                Ok(Vec::new())
+            }
+        }
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn get_settings(state: State<'_, AppState>) -> Result<AppSettings, AppError> {
+    let db = Arc::clone(&state.db);
+    block(move || lock_db(&db)?.load_settings()).await
+}
+
+#[tauri::command]
+pub async fn update_settings(
+    state: State<'_, AppState>,
+    input: UpdateSettingsRequest,
+) -> Result<AppSettings, AppError> {
+    let db = Arc::clone(&state.db);
+    block(move || lock_db(&db)?.save_settings(&input)).await
+}
+
+#[tauri::command]
+pub fn app_paths(app: AppHandle) -> Result<AppPaths, AppError> {
+    let data_dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|_| AppError::message("Não foi possível localizar a pasta de dados."))?;
+    let log_dir = data_dir.join("logs");
+    Ok(AppPaths {
+        data_dir: data_dir.display().to_string(),
+        log_dir: log_dir.display().to_string(),
+    })
+}
+
+fn sql_server_database<'a>(
+    engine: &str,
+    database: Option<&'a str>,
+) -> Result<Option<&'a str>, AppError> {
+    if engine != Engine::SqlServer.as_str() {
+        return Ok(None);
+    }
+    let database = database.map(str::trim).filter(|name| !name.is_empty());
+    if database.is_some_and(|name| name.chars().count() > 128) {
+        return Err(AppError::message("Nome de banco inválido."));
+    }
+    Ok(database)
+}
+
+fn remember_history(
+    db: &Arc<std::sync::Mutex<crate::db::Database>>,
+    record: &ConnectionRecord,
+    sql: &str,
+    database: Option<&str>,
+    status: &str,
+    row_count: Option<i64>,
+    duration_ms: Option<i64>,
+    error_message: Option<&str>,
+) {
+    let id = uuid::Uuid::new_v4().to_string();
+    let created_at = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+    let saved = lock_db(db).and_then(|guard| {
+        guard.insert_history(&crate::db::NewHistory {
+            id: &id,
+            connection_id: &record.id,
+            connection_name: &record.name,
+            engine: &record.engine,
+            database,
+            sql,
+            status,
+            row_count,
+            duration_ms,
+            error_message,
+            created_at: &created_at,
+        })
+    });
+    if let Err(error) = saved {
+        tracing::warn!(%error, "histórico não foi gravado");
+    }
+}
+
+fn load_connection(db: &Arc<std::sync::Mutex<crate::db::Database>>, id: &str) -> Result<ConnectionRecord, AppError> {
+    lock_db(db)?
+        .get_connection(id)?
+        .ok_or_else(|| AppError::message("Conexão não encontrada."))
+}
+
+#[tauri::command]
+pub async fn execute_sql(state: State<'_, AppState>, input: ExecuteSqlRequest) -> Result<QueryPage, AppError> {
+    let db = Arc::clone(&state.db);
+    let host = Arc::clone(&state.host);
+    block(move || {
+        let record = load_connection(&db, &input.connection_id)?;
+        if input.query_id.trim().is_empty() {
+            return Err(AppError::message("Identificador da consulta ausente."));
+        }
+        if input.sql.trim().is_empty() {
+            return Err(AppError::message("Escreva uma instrução SQL."));
+        }
+        if input.sql.chars().count() > 100_000 {
+            return Err(AppError::message("A instrução passa de 100 mil caracteres."));
+        }
+        let database = sql_server_database(&record.engine, input.database.as_deref())?;
+        let page_size = input.page_size.clamp(1, 1000);
+        let timeout = Duration::from_secs(u64::try_from(record.statement_timeout_secs).unwrap_or(30).max(1) + 15);
+        let started = std::time::Instant::now();
+        let mut payload = serde_json::json!({
+            "engine": record.engine,
+            "connectionId": record.id,
+            "queryId": input.query_id,
+            "sql": input.sql,
+            "pageSize": page_size,
+        });
+        if let Some(database) = database {
+            payload["database"] = serde_json::Value::String(database.to_string());
+        }
+        let result = host.call("executeQuery", payload, timeout);
+        match result {
+            Ok(value) => {
+                let page: QueryPage = serde_json::from_value(value)?;
+                remember_history(
+                    &db,
+                    &record,
+                    &input.sql,
+                    database,
+                    "ok",
+                    page.done.then_some(page.row_count.unwrap_or(page.fetched)),
+                    Some(page.duration_ms),
+                    None,
+                );
+                Ok(page)
+            }
+            Err(error) => {
+                let message = error.to_string();
+                let status = if message == "Consulta cancelada." { "cancelled" } else { "error" };
+                let elapsed = i64::try_from(started.elapsed().as_millis()).unwrap_or(i64::MAX);
+                remember_history(
+                    &db, &record, &input.sql, database, status, None, Some(elapsed), Some(&message),
+                );
+                Err(error)
+            }
+        }
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn fetch_page(state: State<'_, AppState>, input: FetchPageRequest) -> Result<QueryPage, AppError> {
+    let db = Arc::clone(&state.db);
+    let host = Arc::clone(&state.host);
+    block(move || {
+        let record = load_connection(&db, &input.connection_id)?;
+        if input.offset < 0 {
+            return Err(AppError::message("Página inválida."));
+        }
+        let timeout = Duration::from_secs(u64::try_from(record.statement_timeout_secs).unwrap_or(30).max(1) + 15);
+        let value = host.call(
+            "fetchPage",
+            serde_json::json!({
+                "engine": record.engine,
+                "connectionId": record.id,
+                "queryId": input.query_id,
+                "offset": input.offset,
+            }),
+            timeout,
+        )?;
+        Ok(serde_json::from_value(value)?)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn cancel_sql(state: State<'_, AppState>, input: CancelSqlRequest) -> Result<(), AppError> {
+    let db = Arc::clone(&state.db);
+    let host = Arc::clone(&state.host);
+    block(move || {
+        let record = load_connection(&db, &input.connection_id)?;
+        host.call(
+            "cancelQuery",
+            serde_json::json!({
+                "engine": record.engine,
+                "connectionId": record.id,
+                "queryId": input.query_id,
+            }),
+            Duration::from_secs(8),
+        )?;
+        Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn list_catalog(state: State<'_, AppState>, id: String) -> Result<Catalog, AppError> {
+    let db = Arc::clone(&state.db);
+    let host = Arc::clone(&state.host);
+    block(move || {
+        let record = load_connection(&db, &id)?;
+        let timeout = Duration::from_secs(u64::try_from(record.statement_timeout_secs).unwrap_or(30).max(1) + 15);
+        let value = host.call(
+            "listCatalog",
+            serde_json::json!({
+                "engine": record.engine,
+                "connectionId": record.id,
+            }),
+            timeout,
+        )?;
+        Ok(serde_json::from_value(value)?)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn list_database_catalog(
+    state: State<'_, AppState>,
+    request: DatabaseCatalogRequest,
+) -> Result<Catalog, AppError> {
+    let db = Arc::clone(&state.db);
+    let host = Arc::clone(&state.host);
+    block(move || {
+        let record = load_connection(&db, &request.id)?;
+        if record.engine != "sqlserver" {
+            return Err(AppError::message("Só o SQL Server lista outros bancos da instância."));
+        }
+        let timeout = Duration::from_secs(u64::try_from(record.statement_timeout_secs).unwrap_or(30).max(1) + 15);
+        let value = host.call(
+            "listDatabaseCatalog",
+            serde_json::json!({
+                "engine": record.engine,
+                "connectionId": record.id,
+                "database": request.database,
+            }),
+            timeout,
+        )?;
+        Ok(serde_json::from_value(value)?)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn list_table_columns(
+    state: State<'_, AppState>,
+    request: TableColumnsRequest,
+) -> Result<Vec<String>, AppError> {
+    let db = Arc::clone(&state.db);
+    let host = Arc::clone(&state.host);
+    block(move || {
+        let record = load_connection(&db, &request.id)?;
+        let timeout = Duration::from_secs(u64::try_from(record.statement_timeout_secs).unwrap_or(30).max(1) + 15);
+        let value = host.call(
+            "listTableColumns",
+            serde_json::json!({
+                "engine": record.engine,
+                "connectionId": record.id,
+                "database": request.database,
+                "schema": request.schema,
+                "table": request.table,
+            }),
+            timeout,
+        )?;
+        Ok(serde_json::from_value(value)?)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn list_history(state: State<'_, AppState>) -> Result<Vec<HistoryEntry>, AppError> {
+    let db = Arc::clone(&state.db);
+    block(move || lock_db(&db)?.list_history(200)).await
+}
+
+#[tauri::command]
+pub async fn clear_history(state: State<'_, AppState>) -> Result<(), AppError> {
+    let db = Arc::clone(&state.db);
+    block(move || lock_db(&db)?.clear_history()).await
+}
+
+#[tauri::command]
+pub async fn list_favorites(state: State<'_, AppState>) -> Result<Vec<String>, AppError> {
+    let db = Arc::clone(&state.db);
+    block(move || lock_db(&db)?.list_favorites()).await
+}
+
+#[tauri::command]
+pub async fn set_favorite(state: State<'_, AppState>, request: FavoriteRequest) -> Result<(), AppError> {
+    let db = Arc::clone(&state.db);
+    block(move || {
+        let guard = lock_db(&db)?;
+        if guard.get_connection(&request.connection_id)?.is_none() {
+            return Err(AppError::message("Conexão não encontrada."));
+        }
+        let created_at = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+        guard.set_favorite(&request.connection_id, &created_at, request.favorite)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn list_scripts(state: State<'_, AppState>) -> Result<Vec<ScriptEntry>, AppError> {
+    let db = Arc::clone(&state.db);
+    block(move || lock_db(&db)?.list_scripts(200)).await
+}
+
+#[tauri::command]
+pub async fn save_script(state: State<'_, AppState>, input: SaveScriptRequest) -> Result<ScriptEntry, AppError> {
+    let db = Arc::clone(&state.db);
+    block(move || {
+        let name = input.name.trim();
+        if name.is_empty() {
+            return Err(AppError::message("Informe o nome do script."));
+        }
+        if name.chars().count() > 120 {
+            return Err(AppError::message("O nome pode ter no máximo 120 caracteres."));
+        }
+        if input.sql.trim().is_empty() {
+            return Err(AppError::message("Escreva o script antes de salvar."));
+        }
+        if input.sql.chars().count() > 100_000 {
+            return Err(AppError::message("O script passa de 100 mil caracteres."));
+        }
+        let database = sql_server_database(input.engine.as_str(), input.database.as_deref())?;
+        let connection_id = input.connection_id.as_deref().map(str::trim).filter(|value| !value.is_empty());
+        let guard = lock_db(&db)?;
+        if let Some(id) = connection_id {
+            if guard.get_connection(id)?.is_none() {
+                return Err(AppError::message("Conexão não encontrada."));
+            }
+        }
+        let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+        let id = input
+            .id
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(ToOwned::to_owned)
+            .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+        guard.save_script(ScriptEntry {
+            id,
+            name: name.to_string(),
+            engine: input.engine,
+            connection_id: connection_id.map(ToOwned::to_owned),
+            database: database.map(ToOwned::to_owned),
+            sql: input.sql,
+            favorite: input.favorite_on_save,
+            created_at: now.clone(),
+            updated_at: now,
+        })
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn set_script_favorite(state: State<'_, AppState>, id: String, favorite: bool) -> Result<(), AppError> {
+    let db = Arc::clone(&state.db);
+    block(move || {
+        let updated = lock_db(&db)?.set_script_favorite(&id, favorite)?;
+        if !updated {
+            return Err(AppError::message("Script não encontrado."));
+        }
+        Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn delete_script(state: State<'_, AppState>, id: String) -> Result<(), AppError> {
+    let db = Arc::clone(&state.db);
+    block(move || {
+        let removed = lock_db(&db)?.delete_script(&id)?;
+        if !removed {
+            return Err(AppError::message("Script não encontrado."));
+        }
+        Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
+pub fn write_export_file(path: String, contents_base64: String) -> Result<(), AppError> {
+    use std::path::Path;
+
+    let target = Path::new(path.trim());
+    if !target.is_absolute() || target.file_name().is_none() {
+        return Err(AppError::message("Escolha um arquivo nessa pasta."));
+    }
+    let extension = target
+        .extension()
+        .and_then(|value| value.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if extension != "xlsx" && extension != "csv" && extension != "json" {
+        return Err(AppError::message("Salve como Excel, CSV ou JSON."));
+    }
+    if let Some(parent) = target.parent() {
+        if !parent.as_os_str().is_empty() && !parent.exists() {
+            return Err(AppError::message("A pasta escolhida não existe."));
+        }
+    }
+    let bytes = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, contents_base64.trim())
+        .map_err(|_| AppError::message("Não foi possível gravar o arquivo."))?;
+    std::fs::write(target, bytes)?;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn ping_driver_host(state: State<'_, AppState>) -> Result<bool, AppError> {
+    let host = Arc::clone(&state.host);
+    block(move || {
+        host.call("ping", serde_json::json!({}), Duration::from_secs(10))?;
+        Ok(true)
+    })
+    .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::sql_server_database;
+
+    #[test]
+    fn contexto_de_banco_e_opcional_e_exclusivo_do_sql_server() {
+        assert_eq!(sql_server_database("postgres", Some("app")).unwrap(), None);
+        assert_eq!(sql_server_database("oracle", Some("APP")).unwrap(), None);
+        assert_eq!(sql_server_database("sqlserver", None).unwrap(), None);
+        assert_eq!(sql_server_database("sqlserver", Some("  ")).unwrap(), None);
+        assert_eq!(
+            sql_server_database("sqlserver", Some(" Vendas 2026 ")).unwrap(),
+            Some("Vendas 2026")
+        );
+        assert!(sql_server_database("sqlserver", Some(&"a".repeat(129))).is_err());
+    }
+}

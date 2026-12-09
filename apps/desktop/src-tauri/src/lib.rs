@@ -1,0 +1,82 @@
+mod commands;
+mod connection_service;
+mod db;
+mod driver_host;
+mod error;
+mod logging;
+mod models;
+mod secrets;
+
+use std::sync::{Arc, Mutex};
+
+use tauri::Manager;
+
+use crate::secrets::SecretStore;
+
+pub struct AppState {
+    pub db: Arc<Mutex<db::Database>>,
+    pub secrets: Arc<dyn SecretStore>,
+    pub host: Arc<driver_host::DriverHost>,
+}
+
+pub fn run() {
+    tauri::Builder::default()
+        .setup(|app| {
+            let data_dir = app.path().app_data_dir()?;
+            std::fs::create_dir_all(&data_dir)?;
+            let log_dir = data_dir.join("logs");
+            std::fs::create_dir_all(&log_dir)?;
+            logging::init(&log_dir)?;
+            tracing::info!("GideonDB iniciado");
+
+            let database = db::Database::open(&data_dir.join("gideondb.sqlite"))?;
+            let bundle_dir = if cfg!(windows) && !tauri::is_dev() {
+                Some(app.path().resource_dir()?.join("driver-host"))
+            } else {
+                None
+            };
+            let host = driver_host::DriverHost::new(bundle_dir);
+            app.manage(AppState {
+                db: Arc::new(Mutex::new(database)),
+                secrets: Arc::new(secrets::KeyringStore),
+                host: Arc::new(host),
+            });
+            Ok(())
+        })
+        .plugin(tauri_plugin_dialog::init())
+        .invoke_handler(tauri::generate_handler![
+            commands::list_groups,
+            commands::create_group,
+            commands::rename_group,
+            commands::delete_group,
+            commands::list_connections,
+            commands::save_connection,
+            commands::delete_connection,
+            commands::duplicate_connection,
+            commands::test_connection,
+            commands::connect_connection,
+            commands::disconnect_connection,
+            commands::active_sessions,
+            commands::get_settings,
+            commands::update_settings,
+            commands::app_paths,
+            commands::execute_sql,
+            commands::fetch_page,
+            commands::cancel_sql,
+            commands::list_catalog,
+            commands::list_database_catalog,
+            commands::list_table_columns,
+            commands::list_history,
+            commands::clear_history,
+            commands::list_favorites,
+            commands::set_favorite,
+            commands::list_scripts,
+            commands::save_script,
+            commands::set_script_favorite,
+            commands::delete_script,
+            commands::write_export_file,
+            commands::ping_driver_host,
+        ])
+        .run(tauri::generate_context!())
+        .expect("falha ao iniciar o GideonDB");
+}

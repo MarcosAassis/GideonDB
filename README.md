@@ -1,1 +1,61 @@
 # GideonDB
+
+Cliente SQL desktop para Windows, com suporte a **PostgreSQL, Oracle Database e Microsoft SQL Server**. Gerencie conexões, explore o catálogo e execute consultas no mesmo editor, com histórico e scripts salvos localmente.
+
+## Funcionalidades
+
+- **Conexões:** cadastro, teste, grupos, favoritos e navegação por schemas e tabelas. No SQL Server, a árvore também lista os bancos disponíveis.
+- **Editor SQL:** abas com conexão própria e seleção de banco no SQL Server. Autocomplete de palavras por dialeto, tabelas do catálogo e colunas sob demanda para referências qualificadas e aliases simples.
+- **Execução:** uma instrução por vez, com cancelamento e confirmação para operações que podem alterar dados. Clicar numa tabela prepara um `SELECT` no editor sem executá-lo.
+- **Resultados:** carregamento em páginas, grade virtualizada, filtro local, cópia de células e exportação para Excel, CSV ou JSON.
+- **Histórico e scripts:** registre consultas, favorite scripts e reabra consultas do SQL Server no banco salvo, quando registrado.
+- **Atalhos e visual:** `F5` executa, `Ctrl+Espaço` abre sugestões e `Ctrl+R` alterna a grade. A divisória entre editor e resultados é redimensionável. Temas claro, escuro e do sistema.
+
+## Instalação no Windows
+
+Execute o instalador `GideonDB_0.1.0_x64-setup.exe` em Windows 10 ou 11 com [WebView2](https://developer.microsoft.com/microsoft-edge/webview2/). O pacote inclui o Node e os drivers; não é necessário instalar o Node separadamente. O instalador gerado localmente não é assinado.
+
+A instalação não inclui perfis, senhas, histórico nem dados dos bancos. No mesmo perfil do Windows, o aplicativo reaproveita os dados locais que já existirem. Em um perfil novo, cadastre uma conexão, selecione **Testar conexão** e, se o teste passar, clique em **Conectar**.
+
+No SQL Server, o modo **Conta do Windows** usa NTLM com a conta informada (`DOMINIO\usuario`, `dominio/usuario` ou `usuario@dominio`). Ele não usa automaticamente a conta da sessão do Windows. No Oracle, o aplicativo começa no modo Thin e pode recorrer ao Instant Client se o servidor exigir criptografia nativa. Nesse caso, indique a pasta da `oci.dll` em `GIDEON_ORACLE_CLIENT` ou instale-a em `%USERPROFILE%\.gideondb\instantclient`.
+
+## Desenvolvimento
+
+Requisitos: Windows com WebView2, [Node.js 22 ou superior](https://nodejs.org/), Corepack/pnpm 10, [Rust](https://rustup.rs/) com toolchain MSVC e Visual Studio Build Tools com a carga **Desenvolvimento para desktop com C++**.
+
+```powershell
+corepack pnpm install --frozen-lockfile
+corepack pnpm dev
+corepack pnpm test
+```
+
+Os testes padrão usam bancos simulados e SQLite temporário. Os testes de interface usam Chrome ou Edge local; defina `CHROME_BIN` para indicar o executável. Se nenhum estiver disponível, esses testes são pulados.
+
+Para a integração real do SQL Server, prepare uma instância descartável em `127.0.0.1` com os bancos `gideondb_test` e `gideondb_test_tab` e um login `gideondb_test` que possa acessá-los. Defina `GIDEONDB_SQLSERVER_TEST=1`, `GIDEONDB_SQLSERVER_TEST_PORT` e `GIDEONDB_SQLSERVER_TEST_PASSWORD` no ambiente de teste e rode `corepack pnpm --filter @gideondb/driver-host test:integration:sqlserver`.
+
+### Gerar e publicar o instalador
+
+```powershell
+corepack pnpm build
+corepack pnpm installer:root
+```
+
+O build gera um pacote NSIS em `apps/desktop/src-tauri/target/release/bundle/nsis/`. O segundo comando copia o pacote para a raiz, sem remover o original. O Git acompanha o código e os lockfiles; o instalador, as dependências, os builds e os arquivos locais ficam fora dos commits. Para distribuir o `.exe`, anexe-o a uma versão em **Releases** no GitHub.
+
+## Arquitetura e dados locais
+
+- [`apps/desktop`](apps/desktop): interface React, TypeScript e Monaco, executada no Tauri.
+- [`apps/desktop/src-tauri`](apps/desktop/src-tauri): núcleo Rust, SQLite, cofre do sistema e supervisão do processo de drivers.
+- [`services/driver-host`](services/driver-host): processo Node que se comunica com PostgreSQL, Oracle e SQL Server.
+- [`packages/contracts`](packages/contracts) e [`packages/dialects`](packages/dialects): tipos internos e regras por dialeto.
+
+No Windows, conexões, histórico e scripts ficam em `%APPDATA%\com.gideondb.desktop\gideondb.sqlite`. As senhas de conexão ficam no Gerenciador de Credenciais do Windows, não no SQLite. O histórico guarda o texto SQL das execuções. Para impedir gravações no banco, use um login sem esse privilégio; a confirmação do editor não substitui permissões do servidor.
+
+## O que pode vir a seguir
+
+- **MCP para assistentes de IA:** disponibilizar um servidor local pelo *Model Context Protocol* para listar schemas, tabelas e colunas de uma conexão autorizada e ajudar a escrever ou revisar SQL. A primeira versão pode trabalhar só com metadados e rascunhos no editor, sem executar consultas nem compartilhar credenciais. Uma etapa posterior pode oferecer consultas somente leitura com acesso explícito às conexões escolhidas e limite de retorno. O MCP ainda não faz parte da versão atual.
+- **Editor e grade:** restaurar abas não salvas, ampliar sugestões para CTEs e subconsultas, selecionar intervalos de células, redimensionar e ordenar colunas.
+- **Resultados grandes:** reduzir o uso de memória e exportar por fluxo.
+- **Distribuição:** validar ARM64, assinar o instalador e automatizar a publicação de releases e os testes com bancos descartáveis.
+
+O [checklist de melhorias](MELHORIAS.md) detalha o que já foi feito e o que está pendente.

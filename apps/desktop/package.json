@@ -1,0 +1,35 @@
+{
+  "name": "@gideondb/desktop",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev:vite": "vite",
+    "dev": "corepack pnpm -w build:packages && node ../../scripts/with-cargo.mjs tauri dev",
+    "build:web": "tsc --noEmit && vite build",
+    "test": "corepack pnpm --filter @gideondb/dialects... build && node --experimental-strip-types --test tests/autocomplete.test.mjs tests/monaco-widget.test.mjs tests/query-workspace.test.mjs tests/result-grid.test.mjs src/features/query/guard.test.mjs",
+    "build:prepare": "corepack pnpm -w build:packages && corepack pnpm build:web",
+    "build:driver-host": "node ../../scripts/package-driver-host.mjs",
+    "build": "node ../../scripts/with-cargo.mjs tauri build --config ../../scripts/tauri-installer.json --no-sign",
+    "tauri": "tauri"
+  },
+  "dependencies": {
+    "@gideondb/contracts": "workspace:*",
+    "@gideondb/dialects": "workspace:*",
+    "@tauri-apps/api": "^2.7.0",
+    "@tauri-apps/plugin-dialog": "^2.9.0",
+    "fflate": "^0.8.4",
+    "lucide-react": "^0.544.0",
+    "monaco-editor": "^0.58.0",
+    "react": "^19.1.1",
+    "react-dom": "^19.1.1"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.7.0",
+    "@types/react": "^19.1.12",
+    "@types/react-dom": "^19.1.9",
+    "@vitejs/plugin-react": "^5.0.2",
+    "typescript": "^5.9.2",
+    "vite": "^7.1.5"
+  }
+}
