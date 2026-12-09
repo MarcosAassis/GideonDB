@@ -1,6 +1,6 @@
 [package]
 name = "gideondb"
-version = "0.1.3"
+version = "0.1.4"
 description = "Cliente desktop para gerenciamento de bancos de dados"
 edition = "2021"
 
