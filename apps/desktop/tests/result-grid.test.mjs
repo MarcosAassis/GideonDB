@@ -48,11 +48,35 @@ const fixture = `
   window.rowNumbers = () => [...grid().querySelectorAll('tbody th[scope="row"]')].map((cell) => Number(cell.textContent));
   window.tool = (label) => document.querySelector('.result-grid-rail [aria-label="' + label + '"]');
   window.choose = (label) => [...document.querySelectorAll('[role=menuitem]')].find((item) => item.firstChild.textContent.trim() === label).click();
-  window.filterBy = (text) => {
-    const field = document.querySelector('input[type="search"]');
+  window.openColumnFilter = (index = 0) => grid().querySelectorAll('.result-column')[index].click();
+  window.filterPanel = () => document.querySelector('.result-column-filter');
+  window.filterSearch = (text) => {
+    const field = filterPanel().querySelector('input[type="search"]');
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(field, text);
     field.dispatchEvent(new Event("input", { bubbles: true }));
   };
+  window.filterSelectVisible = (checked = true) => {
+    const box = filterPanel().querySelector('.result-column-filter-option input[type="checkbox"]');
+    if (checked) {
+      if (box.indeterminate || box.checked) box.click();
+      if (!box.checked) box.click();
+    } else {
+      if (box.indeterminate) box.click();
+      if (box.checked) box.click();
+    }
+  };
+  window.filterOnlySearch = (text) => {
+    filterSearch(text);
+    filterSelectVisible(true);
+  };
+  window.filterToggleLabel = (label) => {
+    const option = [...filterPanel().querySelectorAll('.result-column-filter-option')].find((item) => item.querySelector('span')?.textContent === label);
+    if (!option) throw new Error('Valor ausente no filtro: ' + label);
+    option.querySelector('input').click();
+  };
+  window.filterApply = () => [...filterPanel().querySelectorAll('button')].find((button) => button.textContent === "OK").click();
+  window.filterClear = () => [...filterPanel().querySelectorAll('button')].find((button) => button.textContent === "Limpar").click();
+  window.filterSort = (label) => [...filterPanel().querySelectorAll('.result-column-filter-sort button')].find((button) => button.textContent.includes(label)).click();
   window.mount();
 `;
 
@@ -235,21 +259,30 @@ test("cópia acessível e filtro na grade virtualizada, sem backend", {
 
   await t.test("filtro preserva a numeração, lotes e virtualização; novo resultado limpa o estado", async () => {
     assert.ok((await evaluate("rowNumbers().length")) < 40);
-    await evaluate("mount('A', 1000); tool('Filtrar valores').click()");
-    await evaluate("filterBy('null')");
+    await evaluate("mount('A', 1000); openColumnFilter(1)");
+    await evaluate("filterSelectVisible(false); filterToggleLabel('NULL'); filterApply()");
     assert.deepEqual(await evaluate("rowNumbers()"), [2]);
-    await evaluate("filterBy('alvo')");
+    await evaluate("openColumnFilter(1)");
+    await evaluate("filterOnlySearch('alvo')");
+    assert.equal(await evaluate("filterPanel().querySelector('[aria-live=polite]').textContent"), "2 selecionado(s)");
+    await evaluate("filterApply()");
     assert.deepEqual(await evaluate("rowNumbers()"), [42, 913]);
     await evaluate("mount('A', 1200)");
+    assert.deepEqual(await evaluate("rowNumbers()"), [42, 913]);
+    await evaluate("openColumnFilter(1)");
+    await evaluate("filterOnlySearch('alvo'); filterApply()");
     assert.deepEqual(await evaluate("rowNumbers()"), [42, 913, 1112]);
     await evaluate("grid().focus()");
     await key("ArrowRight", 39);
     await key("c", 67, 2);
     await copied("ALVO 41");
-    await evaluate("filterBy('inexistente')");
+    await evaluate("openColumnFilter(1)");
+    await evaluate("filterSearch(''); filterSelectVisible(false); filterApply()");
     assert.deepEqual(await evaluate("rowNumbers()"), []);
     assert.equal(await evaluate("active()"), null);
-    await evaluate("filterBy(''); grid().focus()");
+    await evaluate("openColumnFilter(1)");
+    await evaluate("filterClear()");
+    await evaluate("grid().focus()");
     await key("End", 35, 2);
     assert.equal(await evaluate("active()?.textContent"), "coluna 1199");
     assert.ok((await evaluate("rowNumbers().length")) < 40);
@@ -262,18 +295,18 @@ test("cópia acessível e filtro na grade virtualizada, sem backend", {
     assert.equal(await evaluate("document.querySelector('.result-scroll').scrollTop"), 0);
     assert.equal(await evaluate("!!document.querySelector('.result-grid-context')"), false);
     assert.equal(await evaluate("document.querySelector('[role=status]').textContent"), "");
-    assert.equal(await evaluate("!!document.querySelector('input[type=search]')"), false);
+    assert.equal(await evaluate("!!document.querySelector('.result-column-filter')"), false);
     await evaluate("mount('A')");
-    assert.equal(await evaluate("!!document.querySelector('input[type=search]')"), false);
+    assert.equal(await evaluate("!!document.querySelector('.result-column-filter')"), false);
     assert.equal(await evaluate("rowNumbers()[0]"), 1);
   });
 
   await t.test("menu, atalhos e ícones exportam a grade filtrada e ordenada", async () => {
     await evaluate("mount('B'); mount('A')");
-    await evaluate("tool('Filtrar valores').click()");
-    await evaluate("filterBy('alvo')");
-    await evaluate("grid().querySelectorAll('.result-column')[1].click()");
-    await evaluate("choose('Ordenar decrescente')");
+    await evaluate("openColumnFilter(1)");
+    await evaluate("filterOnlySearch('alvo'); filterApply()");
+    await evaluate("openColumnFilter(1)");
+    await evaluate("filterSort('decrescente')");
     assert.deepEqual(await evaluate("rowNumbers()"), [913, 42]);
     await evaluate("grid().focus()");
     await key("F10", 121, 8);

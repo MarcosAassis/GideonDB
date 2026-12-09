@@ -1,5 +1,7 @@
 import type { QueryPage } from "@gideondb/contracts";
-import { Braces, ChevronDown, CodeXml, FileSpreadsheet, FileText, Filter, TableProperties } from "lucide-react";
+import {
+  ArrowDownAZ, ArrowUpAZ, Braces, ChevronDown, CodeXml, FileSpreadsheet, FileText, TableProperties,
+} from "lucide-react";
 import { useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent } from "react";
 import { createPortal } from "react-dom";
@@ -7,6 +9,8 @@ import { RESULT_FORMATS, type ResultData, type ResultFormat } from "./exportResu
 
 const ROW_HEIGHT = 23;
 const OVERSCAN = 6;
+const FILTER_SOURCE_ROWS = 50_000;
+const NULL_KEY = "\0";
 const formatIcons = { csv: TableProperties, xlsx: FileSpreadsheet, json: Braces, md: FileText, xml: CodeXml };
 const collator = new Intl.Collator("pt-BR", { numeric: true });
 
@@ -16,6 +20,14 @@ type Context = { x: number; y: number; column?: number; cell?: Cell; trigger?: H
 type Sort = { column: number; direction: "ascending" | "descending" };
 type CopyKind = "data" | "withHeaders" | "headers";
 type MenuItem = { label: string; shortcut?: string; disabled?: boolean; run: () => void };
+type DistinctValue = { key: string; label: string };
+type FilterDraft = {
+  column: number;
+  search: string;
+  selected: Set<string>;
+  values: DistinctValue[];
+  truncated: boolean;
+};
 type GridProps = {
   page: QueryPage;
   onExport: (kind: ResultFormat, data: ResultData) => void;
@@ -37,6 +49,29 @@ function selectedTextIn(table: HTMLTableElement) {
   return selection && !selection.isCollapsed && table.contains(selection.anchorNode) ? selection : null;
 }
 
+function cellKey(value: string | null) {
+  return value == null ? NULL_KEY : value;
+}
+
+function collectDistinct(rows: (string | null)[][], column: number) {
+  const seen = new Set<string>();
+  const values: DistinctValue[] = [];
+  const limit = Math.min(rows.length, FILTER_SOURCE_ROWS);
+  for (let index = 0; index < limit; index += 1) {
+    const raw = rows[index][column];
+    const key = cellKey(raw);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    values.push({ key, label: raw == null ? "(NULL)" : raw });
+  }
+  values.sort((left, right) => {
+    if (left.key === NULL_KEY) return 1;
+    if (right.key === NULL_KEY) return -1;
+    return collator.compare(left.label, right.label);
+  });
+  return { values, truncated: rows.length > FILTER_SOURCE_ROWS };
+}
+
 export function ResultGrid(props: GridProps) {
   // Appended batches keep their query ID and offset; switching results resets the entire view.
   return <ResultGridView key={`${props.page.queryId}:${props.page.offset}`} {...props} />;
@@ -48,15 +83,15 @@ function ResultGridView({ page, onExport }: GridProps) {
   const table = useRef<HTMLTableElement>(null);
   const header = useRef<HTMLTableSectionElement>(null);
   const menu = useRef<HTMLDivElement>(null);
-  const filterInput = useRef<HTMLInputElement>(null);
+  const filterSearch = useRef<HTMLInputElement>(null);
   const chordUntil = useRef(0);
   const [scrollTop, setScrollTop] = useState(0);
   const [height, setHeight] = useState(240);
-  const [filter, setFilter] = useState("");
-  const [filterOpen, setFilterOpen] = useState(false);
   const [cursor, setCursor] = useState<Cell>({ row: 0, column: 0 });
   const [selection, setSelection] = useState<Selection>(null);
   const [sort, setSort] = useState<Sort | null>(null);
+  const [columnFilters, setColumnFilters] = useState<Map<number, Set<string>>>(() => new Map());
+  const [draft, setDraft] = useState<FilterDraft | null>(null);
   const [context, setContext] = useState<Context | null>(null);
   const [notice, setNotice] = useState("");
 
@@ -82,9 +117,16 @@ function ResultGridView({ page, onExport }: GridProps) {
       node.style.top = `${Math.max(4, Math.min(context.y, window.innerHeight - node.offsetHeight - 4))}px`;
     };
     fit();
-    node.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus({ preventScroll: true });
+    if (context.column === undefined) {
+      node.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus({ preventScroll: true });
+    } else {
+      filterSearch.current?.focus({ preventScroll: true });
+    }
     const dismiss = (event: PointerEvent) => {
-      if (event.target instanceof Node && !node.contains(event.target) && !context.trigger?.contains(event.target)) setContext(null);
+      if (event.target instanceof Node && !node.contains(event.target) && !context.trigger?.contains(event.target)) {
+        setContext(null);
+        setDraft(null);
+      }
     };
     document.addEventListener("pointerdown", dismiss);
     window.addEventListener("resize", fit);
@@ -94,18 +136,14 @@ function ResultGridView({ page, onExport }: GridProps) {
     };
   }, [context]);
 
-  useLayoutEffect(() => {
-    if (filterOpen) filterInput.current?.focus();
-  }, [filterOpen]);
-
   const matches = useMemo(() => {
-    if (!filter && !sort) return null;
-    const term = filter.toLowerCase();
+    if (!sort && columnFilters.size === 0) return null;
     const indices: number[] = [];
     page.rows.forEach((row, index) => {
-      if (!term || row.some((cell) => cell !== null && cell.toLowerCase().includes(term))) {
-        indices.push(index);
+      for (const [column, selected] of columnFilters) {
+        if (!selected.has(cellKey(row[column]))) return;
       }
+      indices.push(index);
     });
     if (sort) {
       indices.sort((left, right) => {
@@ -117,7 +155,14 @@ function ResultGridView({ page, onExport }: GridProps) {
       });
     }
     return indices;
-  }, [filter, sort, page.rows]);
+  }, [sort, columnFilters, page.rows]);
+
+  const visibleDraftValues = useMemo(() => {
+    if (!draft) return [];
+    const term = draft.search.trim().toLowerCase();
+    if (!term) return draft.values;
+    return draft.values.filter(({ label }) => label.toLowerCase().includes(term));
+  }, [draft]);
 
   const total = matches?.length ?? page.rows.length;
   const first = Math.max(0, Math.min(total - 1, Math.floor(scrollTop / ROW_HEIGHT)));
@@ -134,9 +179,11 @@ function ResultGridView({ page, onExport }: GridProps) {
   const visibleRows = () => matches?.map((row) => page.rows[row]) ?? page.rows;
 
   function closeContext(restoreFocus: boolean) {
+    const trigger = context?.trigger;
     setContext(null);
+    setDraft(null);
     if (restoreFocus) {
-      (context?.trigger ?? table.current)?.focus({ preventScroll: true });
+      (trigger ?? table.current)?.focus({ preventScroll: true });
     }
   }
 
@@ -223,6 +270,7 @@ function ResultGridView({ page, onExport }: GridProps) {
         const bounds = event.currentTarget.ownerDocument.getElementById(cellId(active))?.getBoundingClientRect();
         if (bounds) {
           setCursor(active);
+          setDraft(null);
           setContext({ cell: active, x: bounds.left, y: bounds.bottom });
         }
         return;
@@ -292,6 +340,74 @@ function ResultGridView({ page, onExport }: GridProps) {
     closeContext(true);
   }
 
+  function openColumnFilter(column: number, trigger: HTMLElement) {
+    if (context?.column === column) {
+      closeContext(true);
+      return;
+    }
+    const { values, truncated } = collectDistinct(page.rows, column);
+    const activeFilter = columnFilters.get(column);
+    const bounds = trigger.getBoundingClientRect();
+    setDraft({
+      column,
+      search: "",
+      selected: new Set(activeFilter ?? values.map(({ key }) => key)),
+      values,
+      truncated,
+    });
+    setContext({ column, trigger, x: bounds.left, y: bounds.bottom });
+  }
+
+  function toggleDraftValue(key: string) {
+    setDraft((current) => {
+      if (!current) return current;
+      const selected = new Set(current.selected);
+      if (selected.has(key)) selected.delete(key);
+      else selected.add(key);
+      return { ...current, selected };
+    });
+  }
+
+  function toggleDraftVisible(select: boolean) {
+    setDraft((current) => {
+      if (!current) return current;
+      const term = current.search.trim().toLowerCase();
+      const visible = term
+        ? current.values.filter(({ label }) => label.toLowerCase().includes(term))
+        : current.values;
+      // Com pesquisa ativa, "selecionar tudo" isola só os valores visíveis (como no ADS).
+      if (select && term) {
+        return { ...current, selected: new Set(visible.map(({ key }) => key)) };
+      }
+      const selected = new Set(current.selected);
+      for (const { key } of visible) {
+        if (select) selected.add(key);
+        else selected.delete(key);
+      }
+      return { ...current, selected };
+    });
+  }
+
+  function applyColumnFilter() {
+    if (!draft) return;
+    const allSelected = draft.values.length > 0 && draft.values.every(({ key }) => draft.selected.has(key));
+    const next = new Map(columnFilters);
+    if (allSelected) next.delete(draft.column);
+    else next.set(draft.column, new Set(draft.selected));
+    setColumnFilters(next);
+    resetView();
+    closeContext(true);
+  }
+
+  function clearColumnFilter() {
+    if (!draft) return;
+    const next = new Map(columnFilters);
+    next.delete(draft.column);
+    setColumnFilters(next);
+    resetView();
+    closeContext(true);
+  }
+
   function chooseRow(row: number) {
     table.current?.ownerDocument.getSelection()?.removeAllRanges();
     setSelection({ row });
@@ -301,12 +417,6 @@ function ResultGridView({ page, onExport }: GridProps) {
   }
 
   function menuItems(current: Context): (MenuItem | null)[] {
-    const column = current.column;
-    if (column !== undefined) return [
-      { label: "Ordenar crescente", run: () => applySort({ column, direction: "ascending" }) },
-      { label: "Ordenar decrescente", run: () => applySort({ column, direction: "descending" }) },
-      { label: "Limpar ordenação", disabled: !sort, run: () => applySort(null) },
-    ];
     const copyItem = (label: string, shortcut: string, kind: CopyKind): MenuItem => ({
       label, shortcut, disabled: kind === "data" && !total,
       run: () => { closeContext(true); void copyToClipboard(kind, current.cell); },
@@ -325,31 +435,17 @@ function ResultGridView({ page, onExport }: GridProps) {
     ];
   }
 
+  const visibleSelectedCount = draft
+    ? visibleDraftValues.reduce((count, item) => count + (draft.selected.has(item.key) ? 1 : 0), 0)
+    : 0;
+  const allVisibleSelected = visibleDraftValues.length > 0 && visibleSelectedCount === visibleDraftValues.length;
+  const someVisibleSelected = visibleSelectedCount > 0 && !allVisibleSelected;
+
   return (
     <div className="result-grid-panel" onKeyDown={handleExportChord}>
-      {filterOpen ? (
-        <div className="result-grid-tools">
-          <input
-            ref={filterInput}
-            type="search"
-            aria-label="Filtrar valores carregados"
-            title="Busca texto em qualquer coluna. Valores SQL NULL não são texto."
-            placeholder="Filtrar valores carregados"
-            value={filter}
-            onChange={(event) => {
-              setFilter(event.currentTarget.value);
-              resetView();
-              closeContext(false);
-            }}
-          />
-          <span aria-live="polite">
-            {filter ? `${total.toLocaleString("pt-BR")} de ${page.rows.length.toLocaleString("pt-BR")} linhas carregadas` : ""}
-          </span>
-        </div>
-      ) : null}
       <span className="result-grid-instructions" role="status">{notice}</span>
       <span className="result-grid-instructions" id={`${id}-help`}>
-        Use as setas para navegar, Ctrl+A ou # para selecionar tudo, Ctrl+C para copiar e Shift+F10 para abrir o menu.
+        Use as setas para navegar, Ctrl+A ou # para selecionar tudo, Ctrl+C para copiar e o menu da coluna para filtrar valores.
       </span>
       <div
         className="result-scroll"
@@ -389,6 +485,7 @@ function ResultGridView({ page, onExport }: GridProps) {
               setCursor(cell);
               setSelection(null);
             }
+            setDraft(null);
             setContext({ cell, x: event.clientX, y: event.clientY });
           }}
           onCopy={(event) => {
@@ -412,30 +509,30 @@ function ResultGridView({ page, onExport }: GridProps) {
                   onClick={selectAll}
                 >#</button>
               </th>
-              {page.columns.map((column, index) => (
-                <th key={index} scope="col" aria-sort={sort?.column === index ? sort.direction : undefined}>
-                  <button
-                    className="result-column"
-                    type="button"
-                    aria-label={`Opções da coluna ${column.name}`}
-                    title={`${column.name} · ${column.dataType}`}
-                    aria-haspopup="menu"
-                    aria-expanded={context?.column === index}
-                    onClick={(event) => {
-                      if (context?.column === index) {
-                        closeContext(true);
-                        return;
-                      }
-                      const trigger = event.currentTarget;
-                      const bounds = trigger.getBoundingClientRect();
-                      setContext({ column: index, trigger, x: bounds.left, y: bounds.bottom });
-                    }}
+              {page.columns.map((column, index) => {
+                const filtered = columnFilters.has(index);
+                return (
+                  <th
+                    key={index}
+                    scope="col"
+                    aria-sort={sort?.column === index ? sort.direction : undefined}
+                    data-filtered={filtered ? "" : undefined}
                   >
-                    <span>{column.name}</span>
-                    <ChevronDown size={12} aria-hidden="true" />
-                  </button>
-                </th>
-              ))}
+                    <button
+                      className="result-column"
+                      type="button"
+                      aria-label={`Filtrar coluna ${column.name}`}
+                      title={`${column.name} · ${column.dataType}`}
+                      aria-haspopup="dialog"
+                      aria-expanded={context?.column === index}
+                      onClick={(event) => openColumnFilter(index, event.currentTarget)}
+                    >
+                      <span>{column.name}</span>
+                      <ChevronDown size={12} aria-hidden="true" />
+                    </button>
+                  </th>
+                );
+              })}
             </tr>
           </thead>
           <tbody>
@@ -491,44 +588,110 @@ function ResultGridView({ page, onExport }: GridProps) {
             </button>
           );
         })}
-        <button type="button" title="Filtrar valores" aria-label="Filtrar valores" aria-pressed={filterOpen} onClick={() => {
-          if (filterOpen && filter) {
-            setFilter("");
-            resetView();
-          }
-          setFilterOpen(!filterOpen);
-        }}><Filter size={15} aria-hidden="true" /></button>
       </div>
       {context ? createPortal(
-        <div
-          ref={menu}
-          role="menu"
-          aria-label={context.column === undefined ? "Ações do resultado" : "Ordenação da coluna"}
-          className="result-grid-context"
-          onBlur={(event) => {
-            if (event.relatedTarget instanceof Node && !event.currentTarget.contains(event.relatedTarget) && event.relatedTarget !== context.trigger) closeContext(false);
-          }}
-          onKeyDown={(event) => {
-            if (event.key === "Escape") {
-              event.preventDefault();
-              event.stopPropagation();
-              closeContext(true);
-            } else if (["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) {
-              event.preventDefault();
-              const items = [...event.currentTarget.querySelectorAll<HTMLButtonElement>("button:not(:disabled)")];
-              const index = items.indexOf(document.activeElement as HTMLButtonElement);
-              const next = event.key === "Home" ? 0 : event.key === "End" ? items.length - 1
-                : (index + (event.key === "ArrowDown" ? 1 : -1) + items.length) % items.length;
-              items[next]?.focus();
-            }
-          }}
-        >
-          {menuItems(context).map((item, index) => item ? (
-            <button key={item.label} type="button" role="menuitem" disabled={item.disabled} onClick={item.run}>
-              <span>{item.label}</span>{item.shortcut ? <kbd>{item.shortcut}</kbd> : null}
-            </button>
-          ) : <div key={index} role="separator" />)}
-        </div>,
+        context.column !== undefined && draft ? (
+          <div
+            ref={menu}
+            role="dialog"
+            aria-label={`Filtro da coluna ${page.columns[draft.column].name}`}
+            className="result-column-filter"
+            onKeyDown={(event) => {
+              if (event.key === "Escape") {
+                event.preventDefault();
+                event.stopPropagation();
+                closeContext(true);
+              }
+            }}
+          >
+            <div className="result-column-filter-sort" role="group" aria-label="Ordenação">
+              <button type="button" onClick={() => applySort({ column: draft.column, direction: "ascending" })}>
+                <ArrowUpAZ size={14} aria-hidden="true" />
+                <span>Classificação crescente</span>
+              </button>
+              <button type="button" onClick={() => applySort({ column: draft.column, direction: "descending" })}>
+                <ArrowDownAZ size={14} aria-hidden="true" />
+                <span>Classificação decrescente</span>
+              </button>
+            </div>
+            <div className="result-column-filter-search">
+              <input
+                ref={filterSearch}
+                type="search"
+                aria-label="Pesquisar valores da coluna"
+                placeholder="Pesquisar"
+                value={draft.search}
+                onChange={(event) => setDraft({ ...draft, search: event.currentTarget.value })}
+              />
+              <span aria-live="polite">{`${draft.selected.size} selecionado(s)`}</span>
+            </div>
+            {draft.truncated ? (
+              <p className="result-column-filter-note" role="note">
+                Valores distintos das primeiras {FILTER_SOURCE_ROWS.toLocaleString("pt-BR")} linhas carregadas.
+              </p>
+            ) : null}
+            <div className="result-column-filter-values" role="group" aria-label="Valores da coluna">
+              <label className="result-column-filter-option">
+                <input
+                  type="checkbox"
+                  checked={allVisibleSelected}
+                  ref={(node) => {
+                    if (node) node.indeterminate = someVisibleSelected;
+                  }}
+                  disabled={!visibleDraftValues.length}
+                  onChange={(event) => toggleDraftVisible(event.currentTarget.checked)}
+                />
+                <span>(Selecionar tudo)</span>
+              </label>
+              {visibleDraftValues.map(({ key, label }) => (
+                <label key={key} className="result-column-filter-option">
+                  <input
+                    type="checkbox"
+                    checked={draft.selected.has(key)}
+                    onChange={() => toggleDraftValue(key)}
+                  />
+                  <span title={label}>{label}</span>
+                </label>
+              ))}
+              {!visibleDraftValues.length ? <p role="status">Nenhum valor encontrado.</p> : null}
+            </div>
+            <div className="result-column-filter-actions">
+              <button type="button" className="primary" onClick={applyColumnFilter}>OK</button>
+              <button type="button" onClick={clearColumnFilter}>Limpar</button>
+              <button type="button" onClick={() => closeContext(true)}>Cancelar</button>
+            </div>
+          </div>
+        ) : (
+          <div
+            ref={menu}
+            role="menu"
+            aria-label="Ações do resultado"
+            className="result-grid-context"
+            onBlur={(event) => {
+              if (event.relatedTarget instanceof Node && !event.currentTarget.contains(event.relatedTarget) && event.relatedTarget !== context.trigger) closeContext(false);
+            }}
+            onKeyDown={(event) => {
+              if (event.key === "Escape") {
+                event.preventDefault();
+                event.stopPropagation();
+                closeContext(true);
+              } else if (["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) {
+                event.preventDefault();
+                const items = [...event.currentTarget.querySelectorAll<HTMLButtonElement>("button:not(:disabled)")];
+                const index = items.indexOf(document.activeElement as HTMLButtonElement);
+                const next = event.key === "Home" ? 0 : event.key === "End" ? items.length - 1
+                  : (index + (event.key === "ArrowDown" ? 1 : -1) + items.length) % items.length;
+                items[next]?.focus();
+              }
+            }}
+          >
+            {menuItems(context).map((item, index) => item ? (
+              <button key={item.label} type="button" role="menuitem" disabled={item.disabled} onClick={item.run}>
+                <span>{item.label}</span>{item.shortcut ? <kbd>{item.shortcut}</kbd> : null}
+              </button>
+            ) : <div key={index} role="separator" />)}
+          </div>
+        ),
         document.body,
       ) : null}
     </div>
