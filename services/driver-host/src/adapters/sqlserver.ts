@@ -127,6 +127,9 @@ function translate(error: unknown, password: string, fallback: string, cancelled
     }
     return new DriverError("AUTH", "Usuário ou senha recusados pelo SQL Server.");
   }
+  if (/socket hang up|econnreset|connection lost|connection closed|connection terminated/i.test(message)) {
+    return new DriverError("UNREACHABLE", "A conexão caiu. Conecte novamente.");
+  }
   if (code === "ESOCKET" || code === "ECONNREFUSED" || code === "ENOTFOUND") {
     return new DriverError("UNREACHABLE", code === "ENOTFOUND" ? "Host não encontrado." : "Não foi possível abrir a porta. Verifique host e porta.");
   }

@@ -335,7 +335,7 @@ export function QueryWorkspace({
   }
 
   function askRun() {
-    if (!active || !tabConnected || active.running || pending !== null) {
+    if (!active || active.running || pending !== null) {
       return;
     }
     const sql = editorRef.current ? editorRef.current.textToRun() : active.sql;
@@ -447,7 +447,7 @@ export function QueryWorkspace({
   }
 
   async function runSql(tabId: string, sql: string, connectionId: string, database: string | null) {
-    if (!activeIds.includes(connectionId) || pending !== null) {
+    if (pending !== null) {
       return;
     }
     if (runs.current.has(connectionId)) {
@@ -500,6 +500,9 @@ export function QueryWorkspace({
         }
         if (run.cancellation) break;
         collected.push(page);
+      }
+      if (!run.cancellation && onActiveSessions) {
+        void api.activeSessions().then(onActiveSessions).catch(() => undefined);
       }
     } catch (error) {
       if (!run.cancellation) {
@@ -841,8 +844,8 @@ export function QueryWorkspace({
       {active ? (
         <div className="query-toolbar" role="group" aria-label="Comandos do editor">
           <div className="query-toolbar-group">
-            <button type="button" className="query-tool execute" disabled={!tabConnected || active.running || pending !== null}
-              title={tabConnected ? "Executar (F5 ou Ctrl+Enter)" : `Conecte ${tabName} para executar`} onClick={askRun}>
+            <button type="button" className="query-tool execute" disabled={active.running || pending !== null}
+              title="Executar (F5 ou Ctrl+Enter)" onClick={askRun}>
               <Play size={12} aria-hidden="true" />
               Executar
             </button>

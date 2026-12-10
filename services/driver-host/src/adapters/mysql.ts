@@ -69,7 +69,10 @@ function translate(error: unknown, password: string): DriverError {
   if (["ETIMEDOUT", "ER_QUERY_TIMEOUT", "PROTOCOL_SEQUENCE_TIMEOUT"].includes(code)) {
     return new DriverError("TIMEOUT", "O MySQL excedeu o tempo limite.");
   }
-  if (["ENOTFOUND", "ECONNREFUSED", "EHOSTUNREACH", "PROTOCOL_CONNECTION_LOST"].includes(code)) {
+  if (code === "PROTOCOL_CONNECTION_LOST") {
+    return new DriverError("UNREACHABLE", "A conexão caiu. Conecte novamente.");
+  }
+  if (["ENOTFOUND", "ECONNREFUSED", "EHOSTUNREACH"].includes(code)) {
     return new DriverError("UNREACHABLE", "Não foi possível acessar o MySQL. Verifique host, porta e conexão.");
   }
   return new DriverError("DRIVER", stripSecret(error instanceof Error ? error.message : "Falha no MySQL.", password).slice(0, 400));

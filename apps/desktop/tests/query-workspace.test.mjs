@@ -480,7 +480,7 @@ test("QueryWorkspace: execução e cancelamento isolados por conexão", {
   await click("Consulta B");
 
   await click("Desconectar");
-  assert.deepEqual((await toolbar()).controls, [["Executar", true], ["Cancelar", true], ["Conectar", false]]);
+  assert.deepEqual((await toolbar()).controls, [["Executar", false], ["Cancelar", true], ["Conectar", false]]);
   assert.match((await state()).tab, /— desconectado$/);
   assert.equal(await evaluate("document.querySelector('.query-tab.active .query-tab-dot').dataset.state"), "disconnected");
   await click("Conectar");

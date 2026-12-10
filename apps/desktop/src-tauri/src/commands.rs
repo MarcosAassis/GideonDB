@@ -373,10 +373,26 @@ fn load_connection(db: &Arc<std::sync::Mutex<crate::db::Database>>, id: &str) ->
         .ok_or_else(|| AppError::message("Conexão não encontrada."))
 }
 
+fn session_dropped(message: &str) -> bool {
+    let text = message.to_lowercase();
+    text.contains("conexão caiu")
+        || text.contains("abra a sessão")
+        || text.contains("não está aberta")
+        || text.contains("host de drivers encerrou")
+        || text.contains("ora-03113")
+        || text.contains("ora-03114")
+        || text.contains("ora-03135")
+        || text.contains("ora-02396")
+        || text.contains("njs-500")
+        || text.contains("njs-501")
+        || text.contains("njs-521")
+}
+
 #[tauri::command]
 pub async fn execute_sql(state: State<'_, AppState>, input: ExecuteSqlRequest) -> Result<QueryPage, AppError> {
     let db = Arc::clone(&state.db);
     let host = Arc::clone(&state.host);
+    let secrets = Arc::clone(&state.secrets);
     block(move || {
         let record = load_connection(&db, &input.connection_id)?;
         if input.query_id.trim().is_empty() {
@@ -401,7 +417,14 @@ pub async fn execute_sql(state: State<'_, AppState>, input: ExecuteSqlRequest) -
         if let Some(database) = database {
             payload["database"] = serde_json::Value::String(database.to_string());
         }
-        let result = host.call_wait("executeQuery", payload);
+        let mut result = host.call_wait("executeQuery", payload.clone());
+        if let Err(error) = &result {
+            if session_dropped(&error.to_string()) {
+                let prepared = connection_service::prepare_connect(secrets.as_ref(), &record, None)?;
+                run_session(host.as_ref(), "connect", prepared, Some(&record.id))?;
+                result = host.call_wait("executeQuery", payload);
+            }
+        }
         match result {
             Ok(value) => {
                 let page: QueryPage = serde_json::from_value(value)?;
@@ -907,7 +930,19 @@ pub async fn ping_driver_host(state: State<'_, AppState>) -> Result<bool, AppErr
 
 #[cfg(test)]
 mod tests {
-    use super::{list_sql_files, read_sql_file, sql_server_database, write_export_file, write_sql_file};
+    use super::{list_sql_files, read_sql_file, session_dropped, sql_server_database, write_export_file, write_sql_file};
+
+    #[test]
+    fn queda_de_sessao_pode_ser_restaurada_na_execucao() {
+        assert!(session_dropped("A conexão caiu. Conecte novamente."));
+        assert!(session_dropped("Abra a sessão antes de executar."));
+        assert!(session_dropped("A sessão Oracle não está aberta."));
+        assert!(session_dropped("O host de drivers encerrou. Conecte-se novamente."));
+        assert!(session_dropped("ORA-03113: end-of-file on communication channel"));
+        assert!(!session_dropped("Consulta cancelada."));
+        assert!(!session_dropped("relação pedidos não existe"));
+        assert!(!session_dropped("A consulta excedeu o tempo limite."));
+    }
 
     #[test]
     fn exportacao_grava_os_cinco_formatos_em_arquivo_local() {

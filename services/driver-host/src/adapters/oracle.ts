@@ -181,6 +181,9 @@ function translate(error: unknown, password: string, fallback: string, cancelled
   if (code === "ENOTFOUND") {
     return new DriverError("UNREACHABLE", "Host não encontrado.");
   }
+  if (["ORA-03113", "ORA-03114", "ORA-03135", "ORA-02396", "NJS-500", "NJS-501", "NJS-521"].includes(code)) {
+    return new DriverError("UNREACHABLE", "A conexão caiu. Conecte novamente.");
+  }
   if (code === "NJS-533" || code === "ORA-12660" || /native network encryption/i.test(message)) {
     return new DriverError(
       "DRIVER",
