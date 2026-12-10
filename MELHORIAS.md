@@ -62,3 +62,6 @@ A confirmação ajuda a evitar cliques acidentais; não é controle de permissõ
 - [x] Mostrar o comando, as linhas e o tempo da consulta uma vez, na barra de status, em segundos.
 - [x] Maximizar a janela com duplo clique na barra superior, sem voltar ao tamanho anterior no mesmo clique.
 - [x] Abrir histórico, favoritos, scripts e configurações no painel lateral, no mesmo lugar de conexões e agente, sem fechar a consulta.
+
+## 10. Consulta entre conexões
+- [ ] Fazer join somente leitura entre conexões já abertas, por exemplo SQL Server com Oracle. Cada trecho roda no próprio motor e o GideonDB junta as linhas em memória, por igualdade de chave. Filtros ficam dentro de cada trecho. Sem transação única, sem índice cruzado e sem gravar de um banco no outro.

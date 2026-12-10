@@ -80,6 +80,7 @@ No Windows, conexões, histórico e scripts ficam em `%APPDATA%\com.gideondb.des
 ## O que pode vir a seguir
 
 - **Editor e grade:** restaurar abas não salvas, ampliar sugestões para CTEs e subconsultas, selecionar intervalos de células e redimensionar colunas. Formatar SQL e dividir o editor ainda não estão disponíveis.
+- **Consulta entre conexões:** join somente leitura entre conexões já abertas, como SQL Server e Oracle. Cada trecho roda no próprio banco e o resultado é juntado no aplicativo.
 - **Resultados grandes:** reduzir o uso de memória e exportar por fluxo.
 - **Distribuição:** validar ARM64, assinar o instalador com Authenticode e automatizar a publicação de releases e os testes com bancos descartáveis.
 
