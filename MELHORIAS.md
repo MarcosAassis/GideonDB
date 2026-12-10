@@ -1,6 +1,6 @@
 # Melhorias do GideonDB
 
-Checklist atualizado em dezembro de 2026 para a versão 1.0.3. Caixas marcadas indicam código implementado ou comportamento já existente e confirmado. A validação com uma instância descartável de SQL Server está separada da implementação do teste.
+Checklist atualizado em dezembro de 2026 para a versão 1.0.4. Caixas marcadas indicam código implementado ou comportamento já existente e confirmado. A validação com uma instância descartável de SQL Server está separada da implementação do teste.
 
 ## 1. Resultado e sessões
 - [x] Entregar a primeira página do SQL Server antes de receber o resultado completo. O driver executa o SQL diretamente, pausa a leitura no fim de cada página e retoma quando o cliente pede a seguinte. Não há limite total de 1000 linhas.
@@ -66,5 +66,8 @@ A confirmação ajuda a evitar cliques acidentais; não é controle de permissõ
 ## 10. Versão 1.0.3
 - [x] Instalar o agente no Cursor com `--preserve-symlinks-main` quando o script está em caminho `\\?\`, para o Node não encerrar com EISDIR antes de o MCP subir.
 
-## 11. Consulta entre conexões
+## 11. Versão 1.0.4
+- [x] Ao executar com F5, restaurar a sessão caída com a senha salva e seguir a consulta. Mostrar erro só se a nova sessão ou o SQL falhar.
+
+## 12. Consulta entre conexões
 - [ ] Fazer join somente leitura entre conexões já abertas, por exemplo SQL Server com Oracle. Cada trecho roda no próprio motor e o GideonDB junta as linhas em memória, por igualdade de chave. Filtros ficam dentro de cada trecho. Sem transação única, sem índice cruzado e sem gravar de um banco no outro.

@@ -1,7 +1,7 @@
 {
   "name": "gideondb",
   "private": true,
-  "version": "1.0.3",
+  "version": "1.0.4",
   "description": "Cliente desktop para Oracle, PostgreSQL, SQL Server e MySQL",
   "packageManager": "pnpm@10.11.1",
   "engines": {

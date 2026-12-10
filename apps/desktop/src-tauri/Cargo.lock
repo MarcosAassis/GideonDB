@@ -1117,7 +1117,7 @@ dependencies = [
 
 [[package]]
 name = "gideondb"
-version = "1.0.3"
+version = "1.0.4"
 dependencies = [
  "base64 0.22.1",
  "chrono",

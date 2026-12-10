@@ -38,7 +38,7 @@ const fixture = `
   const sessionCalls = [];
   const replies = new Map();
   mockIPC((command, args = {}) => {
-    if (command === "get_settings") return { theme: "dark", sidebarWidth: 300, connectTimeoutSecs: 15, statementTimeoutSecs: 30, newsSeenVersion: "1.0.3", mcpConnectionIds: [] };
+    if (command === "get_settings") return { theme: "dark", sidebarWidth: 300, connectTimeoutSecs: 15, statementTimeoutSecs: 30, newsSeenVersion: "1.0.4", mcpConnectionIds: [] };
     if (command === "list_connections") return connections;
     if (command === "mcp_clients") return [
       { client: "cursor", installed: true, path: "C:/Users/ana/.cursor/mcp.json" },
@@ -46,7 +46,7 @@ const fixture = `
       { client: "claude", installed: false, path: "C:/Users/ana/AppData/Roaming/Claude/claude_desktop_config.json" },
       { client: "windsurf", installed: false, path: "C:/Users/ana/.codeium/windsurf/mcp_config.json" },
     ];
-    if (command === "plugin:app|version") return "1.0.3";
+    if (command === "plugin:app|version") return "1.0.4";
     if (["list_groups", "list_favorites", "active_sessions", "list_history", "list_scripts", "list_script_groups"].includes(command)) return [];
     if (command === "plugin:dialog|open") return "C:/outras/consultas/pedidos.sql";
     if (command === "read_sql_file") return { name: "pedidos", sql: "SELECT arquivo", path: "C:/outras/consultas/pedidos.sql" };
@@ -590,7 +590,7 @@ test("QueryWorkspace: execução e cancelamento isolados por conexão", {
   await waitFor(editorText, (text) => text.includes("SELECT arquivo"), "O arquivo SQL de outra pasta não abriu no editor");
   assert.match(await evaluate("document.querySelector('.query-tabs [aria-selected=true]')?.textContent ?? ''"), /pedidos/);
   await menuClick("Ajuda", "Sobre o GideonDB");
-  await waitFor(() => evaluate("document.querySelector('[role=dialog][aria-label=\"Sobre o GideonDB\"]')?.textContent"), (text) => text?.includes("Versão 1.0.3"), "Sobre não exibiu a versão corrente");
+  await waitFor(() => evaluate("document.querySelector('[role=dialog][aria-label=\"Sobre o GideonDB\"]')?.textContent"), (text) => text?.includes("Versão 1.0.4"), "Sobre não exibiu a versão corrente");
   await evaluate("window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))");
   await evaluate(`(() => {
     const editor = document.querySelector(".sql-editor");

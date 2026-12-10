@@ -32,7 +32,7 @@ export function WhatsNew({
         <h2>Novidades da versão {version}</h2>
         <ul className="news-list">
           <li>
-            O agente volta a conectar no Cursor no Windows quando o GideonDB grava o caminho longo do Node.
+            F5 restaura a sessão caída e executa a consulta. O erro só aparece se a nova sessão ou o SQL falhar.
           </li>
         </ul>
         <label className="check-row">
