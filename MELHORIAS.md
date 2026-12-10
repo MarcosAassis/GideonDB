@@ -1,6 +1,6 @@
 # Melhorias do GideonDB
 
-Checklist atualizado em dezembro de 2026 para a versão 1.0.1. Caixas marcadas indicam código implementado ou comportamento já existente e confirmado. A validação com uma instância descartável de SQL Server está separada da implementação do teste.
+Checklist atualizado em dezembro de 2026 para a versão 1.0.2. Caixas marcadas indicam código implementado ou comportamento já existente e confirmado. A validação com uma instância descartável de SQL Server está separada da implementação do teste.
 
 ## 1. Resultado e sessões
 - [x] Entregar a primeira página do SQL Server antes de receber o resultado completo. O driver executa o SQL diretamente, pausa a leitura no fim de cada página e retoma quando o cliente pede a seguinte. Não há limite total de 1000 linhas.
