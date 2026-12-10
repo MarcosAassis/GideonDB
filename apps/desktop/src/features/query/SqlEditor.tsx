@@ -6,6 +6,8 @@ import { currentEditorTheme, ensureMonaco, setEditorContext, type SqlCodeEditor 
 
 export interface SqlEditorHandle {
   run: (command: SqlEditCommand) => void;
+  trigger: (action: string) => void;
+  textToRun: () => string;
 }
 
 const editorCommands = {
@@ -24,6 +26,7 @@ export function SqlEditor({
   database,
   catalog,
   catalogScope,
+  language = "sql",
   ref,
 }: {
   value: string;
@@ -33,6 +36,7 @@ export function SqlEditor({
   database: string | null;
   catalog: Catalog | null;
   catalogScope?: CatalogScope;
+  language?: "sql" | "plaintext";
   ref?: Ref<SqlEditorHandle>;
 }) {
   const host = useRef<HTMLDivElement>(null);
@@ -52,6 +56,24 @@ export function SqlEditor({
       if (command === "select-all") editor.setSelection(model.getFullModelRange());
       else editor.trigger("gideon-menu", editorCommands[command], null);
     },
+    trigger(action) {
+      const editor = instance.current;
+      if (!editor) return;
+      editor.focus();
+      editor.trigger("gideon-menu", action, null);
+    },
+    textToRun() {
+      const editor = instance.current;
+      const model = editor?.getModel();
+      if (!editor || !model) return "";
+      const selections = (editor.getSelections() ?? []).filter((item) => !item.isEmpty());
+      if (selections.length === 0) return model.getValue();
+      return selections
+        .slice()
+        .sort((left, right) => left.startLineNumber - right.startLineNumber || left.startColumn - right.startColumn)
+        .map((item) => model.getValueInRange(item))
+        .join("\n");
+    },
   }), []);
 
   useLayoutEffect(() => {
@@ -62,7 +84,8 @@ export function SqlEditor({
     const monaco = ensureMonaco();
     const editor: SqlCodeEditor = monaco.editor.create(node, {
       value,
-      language: "sql",
+      language,
+      contextmenu: false,
       theme: currentEditorTheme(),
       minimap: { enabled: false },
       fontSize: 13,
@@ -84,6 +107,15 @@ export function SqlEditor({
     instance.current = editor;
     monaco.editor.setTheme(currentEditorTheme());
     editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter, () => onRunRef.current());
+    const addCursor = (action: string) => () => editor.trigger("gideon", action, null);
+    editor.addCommand(
+      monaco.KeyMod.Shift | monaco.KeyMod.Alt | monaco.KeyCode.UpArrow,
+      addCursor("editor.action.insertCursorAbove"),
+    );
+    editor.addCommand(
+      monaco.KeyMod.Shift | monaco.KeyMod.Alt | monaco.KeyCode.DownArrow,
+      addCursor("editor.action.insertCursorBelow"),
+    );
     const subscription = editor.onDidChangeModelContent(() => {
       onChangeRef.current(editor.getValue());
     });

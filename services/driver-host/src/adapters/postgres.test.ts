@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import type { PostgresConfig } from "./parse.js";
 import { DriverError } from "./types.js";
 import {
   createPostgresAdapter,
+  DISABLE_STATEMENT_TIMEOUT_SQL,
+  postgresClientConfig,
   READ_ONLY_SQL,
   VERSION_SQL,
   type QueryClient,
@@ -55,12 +58,12 @@ function fakeClient(options?: {
   };
 }
 
-test("teste de conexão sem somente leitura não envia SET e sempre encerra", async () => {
+test("teste de conexão desliga o timeout da consulta e sempre encerra", async () => {
   const client = fakeClient();
   const adapter = createPostgresAdapter(() => client);
   const result = await adapter.testConnection(baseConfig);
   assert.equal(result.serverVersion, "16.4");
-  assert.deepEqual(client.calls, ["connect", VERSION_SQL, "end"]);
+  assert.deepEqual(client.calls, ["connect", DISABLE_STATEMENT_TIMEOUT_SQL, VERSION_SQL, "end"]);
   assert.deepEqual(adapter.listSessions(), []);
 });
 
@@ -68,7 +71,7 @@ test("somente leitura liga default_transaction_read_only antes da versão", asyn
   const client = fakeClient();
   const adapter = createPostgresAdapter(() => client);
   await adapter.connect("c1", { ...baseConfig, readOnly: true });
-  assert.deepEqual(client.calls, ["connect", READ_ONLY_SQL, VERSION_SQL]);
+  assert.deepEqual(client.calls, ["connect", DISABLE_STATEMENT_TIMEOUT_SQL, READ_ONLY_SQL, VERSION_SQL]);
   assert.deepEqual(adapter.listSessions(), ["c1"]);
   await adapter.disconnect("c1");
   assert.deepEqual(client.calls.at(-1), "end");
@@ -94,7 +97,38 @@ test("autenticação recusada vira mensagem estável e encerra o cliente", async
       return true;
     },
   );
-  assert.deepEqual(client.calls, ["connect", VERSION_SQL, "end"]);
+  assert.deepEqual(client.calls, ["connect", DISABLE_STATEMENT_TIMEOUT_SQL, "end"]);
+});
+
+test("a sessão não impõe timeout de comando", () => {
+  assert.equal(postgresClientConfig(baseConfig as PostgresConfig).statement_timeout, 0);
+});
+
+test("queda da conexão encerra só essa sessão", async () => {
+  const lost = new Error("server closed the connection unexpectedly");
+  (lost as { code?: string }).code = "08006";
+  const adapter = createPostgresAdapter(() => ({
+    async connect() {},
+    async cancel() {},
+    async end() {},
+    async query(sql: string) {
+      if (sql === VERSION_SQL) return { rows: [{ version: "16.4" }] };
+      if (sql === DISABLE_STATEMENT_TIMEOUT_SQL || sql.includes("pg_backend_pid")) return { rows: [{ pid: 4 }] };
+      throw lost;
+    },
+  }));
+  await adapter.connect("viva", baseConfig);
+  await adapter.connect("caida", baseConfig);
+  await assert.rejects(
+    adapter.executeQuery("caida", "q", "select 1", 10),
+    (error: unknown) => {
+      assert.ok(error instanceof DriverError);
+      assert.equal(error.code, "UNREACHABLE");
+      assert.match(error.message, /A conexão caiu/);
+      return true;
+    },
+  );
+  assert.deepEqual(adapter.listSessions(), ["viva"]);
 });
 
 test("mensagem crua do driver não devolve a senha", async () => {
@@ -223,7 +257,7 @@ test("erro de execução não devolve a senha", async () => {
       if (sql === VERSION_SQL) {
         return { rows: [{ version: "16.4" }] };
       }
-      if (sql.includes("pg_backend_pid")) {
+      if (sql === DISABLE_STATEMENT_TIMEOUT_SQL || sql.includes("pg_backend_pid")) {
         return { rows: [{ pid: 9 }] };
       }
       const error = new Error(`falha perto de ${PASSWORD}`);

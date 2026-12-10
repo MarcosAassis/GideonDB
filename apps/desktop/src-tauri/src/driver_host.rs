@@ -84,20 +84,36 @@ impl DriverHost {
         }
     }
 
+    /// Comando do servidor MCP. Usa o mesmo Node do host e não inclui senha.
+    pub fn mcp_launch(&self) -> Result<(String, Vec<String>), AppError> {
+        let script = self.script.with_file_name("mcp").join("main.js");
+        if !script.is_file() {
+            return Err(AppError::message(
+                "O servidor do agente ainda não está nesta instalação. Atualize o GideonDB ou gere o host de drivers.",
+            ));
+        }
+        Ok((resolve_executable(&self.node), vec![script.display().to_string()]))
+    }
+
     pub fn is_running(&self) -> bool {
         self.running_requests()
             .is_ok_and(|running| running.is_some())
     }
 
     pub fn call(&self, method: &str, params: Value, timeout: Duration) -> Result<Value, AppError> {
-        self.call_with(method, params, timeout, || self.node_command())
+        self.call_with(method, params, Some(timeout), || self.node_command())
+    }
+
+    /// Espera a resposta sem prazo. Usado na execução, que pode levar vários minutos.
+    pub fn call_wait(&self, method: &str, params: Value) -> Result<Value, AppError> {
+        self.call_with(method, params, None, || self.node_command())
     }
 
     fn call_with(
         &self,
         method: &str,
         params: Value,
-        timeout: Duration,
+        timeout: Option<Duration>,
         command: impl FnOnce() -> Result<Command, AppError>,
     ) -> Result<Value, AppError> {
         let requests = self.ensure_started(command)?;
@@ -128,7 +144,7 @@ impl DriverHost {
             return Ok(requests);
         }
         let requests = self.start(command()?)?;
-        if let Err(error) = self.raw_request(&requests, "ping", json!({}), Duration::from_secs(10))
+        if let Err(error) = self.raw_request(&requests, "ping", json!({}), Some(Duration::from_secs(10)))
         {
             self.kill_process(&requests);
             return Err(error);
@@ -210,7 +226,7 @@ impl DriverHost {
         requests: &Arc<HostRequests>,
         method: &str,
         mut params: Value,
-        timeout: Duration,
+        timeout: Option<Duration>,
     ) -> Result<Value, AppError> {
         if tracing::enabled!(tracing::Level::TRACE) {
             let mut preview = params.clone();
@@ -233,7 +249,7 @@ impl DriverHost {
                 .as_mut()
                 .filter(|process| Arc::ptr_eq(&process.requests, requests))
                 .ok_or_else(host_closed)?;
-            requests.register(id, tx)?;
+            requests.register(id.clone(), tx)?;
             let stdin = &mut process.stdin;
             if writeln!(stdin, "{line}")
                 .and_then(|_| stdin.flush())
@@ -247,11 +263,16 @@ impl DriverHost {
             }
         }
 
-        match rx.recv_timeout(timeout) {
+        let received = match timeout {
+            Some(limit) => rx.recv_timeout(limit),
+            None => rx.recv().map_err(|_| RecvTimeoutError::Disconnected),
+        };
+        match received {
             Ok(response) => parse_response(&response),
             Err(RecvTimeoutError::Disconnected) => Err(host_closed()),
             Err(RecvTimeoutError::Timeout) => {
-                self.kill_process(requests);
+                // Abandona só este pedido. Encerrar o processo fecharia todas as sessões.
+                let _ = requests.take(&id);
                 Err(AppError::message(
                     "O host de drivers não respondeu a tempo.",
                 ))
@@ -281,6 +302,28 @@ fn host_busy() -> AppError {
 
 fn host_closed() -> AppError {
     AppError::message("O host de drivers encerrou. Conecte-se novamente.")
+}
+
+fn resolve_executable(node: &std::path::Path) -> String {
+    if node.is_absolute() {
+        return node.display().to_string();
+    }
+    #[cfg(windows)]
+    if let Some(found) = windows_executable("node") {
+        return found;
+    }
+    node.display().to_string()
+}
+
+#[cfg(windows)]
+fn windows_executable(name: &str) -> Option<String> {
+    let output = std::process::Command::new("where.exe").arg(name).output().ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let text = String::from_utf8(output.stdout).ok()?;
+    let path = text.lines().next()?.trim();
+    if path.is_empty() { None } else { Some(path.to_string()) }
 }
 
 fn resolve_script_path() -> PathBuf {
@@ -415,7 +458,7 @@ mod tests {
         let host = DriverHost::new(None);
 
         let error = host
-            .call_with("execute", json!({}), TIMEOUT, || {
+            .call_with("execute", json!({}), Some(TIMEOUT), || {
                 Ok(fixture("reject_ping", &log))
             })
             .unwrap_err();
@@ -426,7 +469,7 @@ mod tests {
 
         let log = dir.path().join("ready");
         let result = host
-            .call_with("execute", json!({}), TIMEOUT, || Ok(fixture("ready", &log)))
+            .call_with("execute", json!({}), Some(TIMEOUT), || Ok(fixture("ready", &log)))
             .unwrap();
         assert_eq!(result, "execute");
         assert_eq!(fs::read_to_string(log).unwrap(), "ping\nexecute\n");
@@ -440,7 +483,7 @@ mod tests {
         let old = host.ensure_started(|| Ok(fixture("crash", &log))).unwrap();
 
         let error = host
-            .call_with("execute", json!({}), TIMEOUT, || {
+            .call_with("execute", json!({}), Some(TIMEOUT), || {
                 panic!("consulta repetida")
             })
             .unwrap_err();
@@ -453,14 +496,41 @@ mod tests {
         let current = host.ensure_started(|| Ok(fixture("ready", &log))).unwrap();
         host.kill_process(&old);
         assert!(host
-            .raw_request(&old, "execute", json!({}), TIMEOUT)
+            .raw_request(&old, "execute", json!({}), Some(TIMEOUT))
             .is_err());
         assert_eq!(
-            host.raw_request(&current, "listSessions", json!({}), TIMEOUT)
+            host.raw_request(&current, "listSessions", json!({}), Some(TIMEOUT))
                 .unwrap(),
             "listSessions"
         );
         assert_eq!(fs::read_to_string(log).unwrap(), "ping\nlistSessions\n");
+    }
+
+    #[test]
+    fn timeout_abandons_the_request_and_keeps_the_host() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join("slow");
+        let host = DriverHost::new(None);
+        let error = host
+            .call_with(
+                "execute",
+                json!({}),
+                Some(Duration::from_millis(200)),
+                || Ok(fixture("slow", &log)),
+            )
+            .unwrap_err();
+
+        assert_eq!(error.to_string(), "O host de drivers não respondeu a tempo.");
+        assert!(host.is_running());
+        assert_eq!(
+            host.call("listSessions", json!({}), Duration::from_secs(5))
+                .unwrap(),
+            "listSessions"
+        );
+        assert_eq!(
+            fs::read_to_string(log).unwrap(),
+            "ping\nexecute\nlistSessions\n"
+        );
     }
 
     fn fixture(mode: &str, log: &Path) -> Command {
@@ -500,6 +570,9 @@ mod tests {
             writeln!(log, "{method}").unwrap();
             if mode == "crash" && method == "execute" {
                 return;
+            }
+            if mode == "slow" && method == "execute" {
+                thread::sleep(Duration::from_millis(800));
             }
             let reply = if mode == "reject_ping" && method == "ping" {
                 json!({"id": id, "ok": false, "error": {"message": "ping recusado"}})

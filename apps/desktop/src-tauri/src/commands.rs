@@ -5,6 +5,7 @@ use serde_json::Value;
 use tauri::{AppHandle, Manager, State};
 
 use crate::connection_service::{self, PreparedSession};
+use crate::mcp_config::{self, InstallMcpResult, McpClientStatus};
 use crate::db::{ConnectionRecord, GroupRecord};
 use crate::driver_host::DriverHost;
 use crate::error::AppError;
@@ -231,7 +232,7 @@ pub async fn active_sessions(state: State<'_, AppState>) -> Result<Vec<String>, 
                 .unwrap_or_default()),
             Err(error) => {
                 tracing::warn!(%error, "falha ao listar sessões");
-                Ok(Vec::new())
+                Err(error)
             }
         }
     })
@@ -263,6 +264,60 @@ pub fn app_paths(app: AppHandle) -> Result<AppPaths, AppError> {
     Ok(AppPaths {
         data_dir: data_dir.display().to_string(),
         log_dir: log_dir.display().to_string(),
+    })
+}
+
+#[tauri::command]
+pub fn install_mcp(app: AppHandle, state: State<'_, AppState>, client: String) -> Result<InstallMcpResult, AppError> {
+    let client = client.trim().to_ascii_lowercase();
+    let (command, args) = state.host.mcp_launch()?;
+    let data_dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|_| AppError::message("Não foi possível localizar a pasta de dados."))?;
+    let path = mcp_config::config_path(&client)?;
+    let existing = if path.is_file() {
+        std::fs::read_to_string(&path).map_err(|_| AppError::message("Não foi possível ler a configuração do agente."))?
+    } else {
+        String::new()
+    };
+    let next = mcp_config::merge_config(&existing, &client, &command, &args, &data_dir.display().to_string())?;
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|_| AppError::message("Não foi possível criar a pasta de configuração do agente."))?;
+    }
+    std::fs::write(&path, next).map_err(|_| AppError::message("Não foi possível gravar a configuração do agente."))?;
+    Ok(InstallMcpResult {
+        path: path.display().to_string(),
+    })
+}
+
+#[tauri::command]
+pub fn mcp_clients() -> Result<Vec<McpClientStatus>, AppError> {
+    ["cursor", "vscode", "claude", "windsurf"]
+        .into_iter()
+        .map(|client| {
+            let path = mcp_config::config_path(client)?;
+            let installed = path.is_file()
+                && std::fs::read_to_string(&path)
+                    .is_ok_and(|text| mcp_config::client_status(client, &text));
+            Ok(McpClientStatus {
+                client: client.to_string(),
+                installed,
+                path: path.display().to_string(),
+            })
+        })
+        .collect()
+}
+
+#[tauri::command]
+pub fn remove_mcp(client: String) -> Result<InstallMcpResult, AppError> {
+    let client = client.trim().to_ascii_lowercase();
+    let path = mcp_config::config_path(&client)?;
+    let existing = std::fs::read_to_string(&path).map_err(|_| AppError::message("O GideonDB não está nesse agente."))?;
+    let next = mcp_config::remove_config(&existing, &client)?;
+    std::fs::write(&path, next).map_err(|_| AppError::message("Não foi possível gravar a configuração do agente."))?;
+    Ok(InstallMcpResult {
+        path: path.display().to_string(),
     })
 }
 
@@ -335,7 +390,6 @@ pub async fn execute_sql(state: State<'_, AppState>, input: ExecuteSqlRequest) -
         }
         let database = sql_server_database(&record.engine, input.database.as_deref())?;
         let page_size = input.page_size.clamp(1, 1000);
-        let timeout = Duration::from_secs(u64::try_from(record.statement_timeout_secs).unwrap_or(30).max(1) + 15);
         let started = std::time::Instant::now();
         let mut payload = serde_json::json!({
             "engine": record.engine,
@@ -347,7 +401,7 @@ pub async fn execute_sql(state: State<'_, AppState>, input: ExecuteSqlRequest) -
         if let Some(database) = database {
             payload["database"] = serde_json::Value::String(database.to_string());
         }
-        let result = host.call("executeQuery", payload, timeout);
+        let result = host.call_wait("executeQuery", payload);
         match result {
             Ok(value) => {
                 let page: QueryPage = serde_json::from_value(value)?;
@@ -386,8 +440,7 @@ pub async fn fetch_page(state: State<'_, AppState>, input: FetchPageRequest) -> 
         if input.offset < 0 {
             return Err(AppError::message("Página inválida."));
         }
-        let timeout = Duration::from_secs(u64::try_from(record.statement_timeout_secs).unwrap_or(30).max(1) + 15);
-        let value = host.call(
+        let value = host.call_wait(
             "fetchPage",
             serde_json::json!({
                 "engine": record.engine,
@@ -395,7 +448,6 @@ pub async fn fetch_page(state: State<'_, AppState>, input: FetchPageRequest) -> 
                 "queryId": input.query_id,
                 "offset": input.offset,
             }),
-            timeout,
         )?;
         Ok(serde_json::from_value(value)?)
     })
@@ -566,6 +618,20 @@ pub async fn save_script(state: State<'_, AppState>, input: SaveScriptRequest) -
             .filter(|value| !value.is_empty())
             .map(ToOwned::to_owned)
             .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+        let file_path = input.file_path.as_deref().map(str::trim).filter(|value| !value.is_empty());
+        if let Some(path) = file_path {
+            let target = std::path::Path::new(path);
+            let extension = target.extension().and_then(|value| value.to_str()).unwrap_or("").to_ascii_lowercase();
+            if !target.is_absolute() || extension != "sql" {
+                return Err(AppError::message("A pasta da consulta precisa apontar para um arquivo .sql."));
+            }
+        }
+        let group_id = input.group_id.as_deref().map(str::trim).filter(|value| !value.is_empty());
+        if let Some(group_id) = group_id {
+            if !guard.list_script_groups()?.iter().any(|group| group.id == group_id) {
+                return Err(AppError::message("Grupo não encontrado."));
+            }
+        }
         guard.save_script(ScriptEntry {
             id,
             name: name.to_string(),
@@ -574,6 +640,8 @@ pub async fn save_script(state: State<'_, AppState>, input: SaveScriptRequest) -
             database: database.map(ToOwned::to_owned),
             sql: input.sql,
             favorite: input.favorite_on_save,
+            file_path: file_path.map(ToOwned::to_owned),
+            group_id: group_id.map(ToOwned::to_owned),
             created_at: now.clone(),
             updated_at: now,
         })
@@ -634,6 +702,199 @@ pub fn write_export_file(path: String, contents_base64: String) -> Result<(), Ap
     Ok(())
 }
 
+#[derive(Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OpenedSqlFile {
+    pub name: String,
+    pub sql: String,
+    pub path: String,
+}
+
+#[tauri::command]
+pub fn read_sql_file(path: String) -> Result<OpenedSqlFile, AppError> {
+    let target = std::path::Path::new(path.trim());
+    if !target.is_absolute() || target.file_name().is_none() {
+        return Err(AppError::message("Escolha um arquivo SQL."));
+    }
+    let extension = target
+        .extension()
+        .and_then(|value| value.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if extension != "sql" {
+        return Err(AppError::message("Escolha um arquivo com extensão .sql."));
+    }
+    let metadata = std::fs::metadata(target).map_err(|_| AppError::message("Não foi possível abrir o arquivo SQL."))?;
+    if !metadata.is_file() {
+        return Err(AppError::message("Escolha um arquivo SQL."));
+    }
+    if metadata.len() > 1_048_576 {
+        return Err(AppError::message("O arquivo SQL passa de 1 MB."));
+    }
+    let bytes = std::fs::read(target).map_err(|_| AppError::message("Não foi possível ler o arquivo SQL."))?;
+    let name = target
+        .file_stem()
+        .map(|value| value.to_string_lossy().trim().to_string())
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| "Consulta".to_string());
+    Ok(OpenedSqlFile {
+        name,
+        path: target.display().to_string(),
+        sql: decode_sql_text(&bytes)?,
+    })
+}
+
+fn sql_file_name(name: &str) -> Result<String, AppError> {
+    let trimmed = name.trim();
+    let without_extension = trimmed.strip_suffix(".sql").or_else(|| trimmed.strip_suffix(".SQL")).unwrap_or(trimmed);
+    let cleaned: String = without_extension
+        .chars()
+        .map(|ch| if matches!(ch, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*') || ch.is_control() { '_' } else { ch })
+        .collect();
+    let cleaned = cleaned.trim().trim_matches('.').trim();
+    if cleaned.is_empty() {
+        return Err(AppError::message("Informe o nome do script."));
+    }
+    Ok(format!("{cleaned}.sql"))
+}
+
+#[tauri::command]
+pub fn write_sql_file(directory: String, file_name: String, sql: String) -> Result<String, AppError> {
+    let folder = std::path::Path::new(directory.trim());
+    if !folder.is_absolute() || !folder.is_dir() {
+        return Err(AppError::message("Escolha uma pasta que exista."));
+    }
+    if sql.chars().count() > 100_000 {
+        return Err(AppError::message("O script passa de 100 mil caracteres."));
+    }
+    let target = folder.join(sql_file_name(&file_name)?);
+    std::fs::write(&target, sql.as_bytes()).map_err(|_| AppError::message("Não foi possível gravar o arquivo SQL."))?;
+    Ok(target.display().to_string())
+}
+
+#[derive(Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SqlFileEntry {
+    pub name: String,
+    pub path: String,
+}
+
+#[tauri::command]
+pub fn list_sql_files(directory: String) -> Result<Vec<SqlFileEntry>, AppError> {
+    let folder = std::path::Path::new(directory.trim());
+    if !folder.is_absolute() || !folder.is_dir() {
+        return Err(AppError::message("Escolha uma pasta que exista."));
+    }
+    let mut files = Vec::new();
+    let entries = std::fs::read_dir(folder).map_err(|_| AppError::message("Não foi possível ler a pasta."))?;
+    for entry in entries {
+        let entry = entry.map_err(|_| AppError::message("Não foi possível ler a pasta."))?;
+        let path = entry.path();
+        if !path.is_file() {
+            continue;
+        }
+        let extension = path.extension().and_then(|value| value.to_str()).unwrap_or("").to_ascii_lowercase();
+        if extension != "sql" {
+            continue;
+        }
+        let name = path
+            .file_stem()
+            .map(|value| value.to_string_lossy().trim().to_string())
+            .filter(|value| !value.is_empty())
+            .unwrap_or_else(|| "Consulta".to_string());
+        files.push(SqlFileEntry { name, path: path.display().to_string() });
+        if files.len() == 200 {
+            break;
+        }
+    }
+    files.sort_by(|left, right| left.name.to_lowercase().cmp(&right.name.to_lowercase()));
+    Ok(files)
+}
+
+#[tauri::command]
+pub async fn list_script_groups(state: State<'_, AppState>) -> Result<Vec<crate::models::ScriptGroup>, AppError> {
+    let db = Arc::clone(&state.db);
+    block(move || lock_db(&db)?.list_script_groups()).await
+}
+
+#[tauri::command]
+pub async fn create_script_group(state: State<'_, AppState>, name: String) -> Result<crate::models::ScriptGroup, AppError> {
+    let db = Arc::clone(&state.db);
+    block(move || {
+        let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+        lock_db(&db)?.create_script_group(&name, &now)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn rename_script_group(state: State<'_, AppState>, id: String, name: String) -> Result<(), AppError> {
+    let db = Arc::clone(&state.db);
+    block(move || {
+        let updated = lock_db(&db)?.rename_script_group(&id, &name)?;
+        if !updated {
+            return Err(AppError::message("Grupo não encontrado."));
+        }
+        Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn delete_script_group(state: State<'_, AppState>, id: String) -> Result<(), AppError> {
+    let db = Arc::clone(&state.db);
+    block(move || {
+        let removed = lock_db(&db)?.delete_script_group(&id)?;
+        if !removed {
+            return Err(AppError::message("Grupo não encontrado."));
+        }
+        Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn set_script_group(state: State<'_, AppState>, id: String, group_id: Option<String>) -> Result<(), AppError> {
+    let db = Arc::clone(&state.db);
+    block(move || {
+        let group = group_id.as_deref().map(str::trim).filter(|value| !value.is_empty());
+        let updated = lock_db(&db)?.set_script_group(&id, group)?;
+        if !updated {
+            return Err(AppError::message("Script não encontrado."));
+        }
+        Ok(())
+    })
+    .await
+}
+
+fn decode_sql_text(bytes: &[u8]) -> Result<String, AppError> {
+    if bytes.starts_with(&[0xEF, 0xBB, 0xBF]) {
+        return utf8_sql(&bytes[3..]);
+    }
+    if bytes.starts_with(&[0xFF, 0xFE]) {
+        return utf16_sql(&bytes[2..], true);
+    }
+    if bytes.starts_with(&[0xFE, 0xFF]) {
+        return utf16_sql(&bytes[2..], false);
+    }
+    utf8_sql(bytes)
+}
+
+fn utf8_sql(bytes: &[u8]) -> Result<String, AppError> {
+    String::from_utf8(bytes.to_vec()).map_err(|_| AppError::message("O arquivo SQL não está em texto UTF-8."))
+}
+
+fn utf16_sql(bytes: &[u8], little_endian: bool) -> Result<String, AppError> {
+    if bytes.len() % 2 != 0 {
+        return Err(AppError::message("O arquivo SQL não está em texto válido."));
+    }
+    let units = bytes
+        .chunks_exact(2)
+        .map(|pair| if little_endian { u16::from_le_bytes([pair[0], pair[1]]) } else { u16::from_be_bytes([pair[0], pair[1]]) })
+        .collect::<Vec<_>>();
+    String::from_utf16(&units).map_err(|_| AppError::message("O arquivo SQL não está em texto válido."))
+}
+
 #[tauri::command]
 pub async fn ping_driver_host(state: State<'_, AppState>) -> Result<bool, AppError> {
     let host = Arc::clone(&state.host);
@@ -646,7 +907,7 @@ pub async fn ping_driver_host(state: State<'_, AppState>) -> Result<bool, AppErr
 
 #[cfg(test)]
 mod tests {
-    use super::{sql_server_database, write_export_file};
+    use super::{list_sql_files, read_sql_file, sql_server_database, write_export_file, write_sql_file};
 
     #[test]
     fn exportacao_grava_os_cinco_formatos_em_arquivo_local() {
@@ -659,6 +920,32 @@ mod tests {
         let unsupported = directory.path().join("resultado.txt");
         assert!(write_export_file(unsupported.to_str().unwrap().to_string(), "ZGFkb3M=".into()).is_err());
         assert!(!unsupported.exists());
+    }
+
+    #[test]
+    fn abre_arquivo_sql_de_outra_pasta() {
+        let directory = tempfile::tempdir().unwrap();
+        let folder = directory.path().join("outra").join("consultas");
+        std::fs::create_dir_all(&folder).unwrap();
+        let path = folder.join("pedidos.sql");
+        std::fs::write(&path, b"\xEF\xBB\xBFselect 1;").unwrap();
+        let opened = read_sql_file(path.to_str().unwrap().to_string()).unwrap();
+        assert_eq!(opened.name, "pedidos");
+        assert_eq!(opened.sql, "select 1;");
+        assert_eq!(opened.path, path.display().to_string());
+        let text = directory.path().join("notas.txt");
+        std::fs::write(&text, b"select 1").unwrap();
+        assert!(read_sql_file(text.to_str().unwrap().to_string()).is_err());
+        assert!(read_sql_file("pedidos.sql".into()).is_err());
+        let written = write_sql_file(folder.display().to_string(), "Notas".into(), "select 1".into()).unwrap();
+        assert!(written.ends_with("Notas.sql"));
+        assert_eq!(std::fs::read_to_string(&written).unwrap(), "select 1");
+        assert!(write_sql_file(folder.display().to_string(), " ".into(), "select 1".into()).is_err());
+        assert!(write_sql_file("relativo".into(), "Notas".into(), "select 1".into()).is_err());
+        let listed = list_sql_files(folder.display().to_string()).unwrap();
+        assert!(listed.iter().any(|file| file.name == "pedidos"));
+        assert!(listed.iter().any(|file| file.name == "Notas"));
+        assert!(list_sql_files("relativo".into()).is_err());
     }
 
     #[test]

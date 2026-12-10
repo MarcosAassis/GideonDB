@@ -7,7 +7,7 @@
     "dev:vite": "vite",
     "dev": "corepack pnpm -w build:packages && node ../../scripts/with-cargo.mjs tauri dev",
     "build:web": "tsc --noEmit && vite build",
-    "test": "corepack pnpm --filter @gideondb/dialects... build && node --experimental-strip-types --test tests/autocomplete.test.mjs tests/export-result.test.mjs tests/monaco-widget.test.mjs tests/query-workspace.test.mjs tests/result-grid.test.mjs tests/updates.test.mjs src/features/query/guard.test.mjs",
+    "test": "corepack pnpm --filter @gideondb/dialects... build && node --experimental-strip-types --test tests/autocomplete.test.mjs tests/export-result.test.mjs tests/monaco-widget.test.mjs tests/query-workspace.test.mjs tests/result-grid.test.mjs tests/updates.test.mjs src/features/query/guard.test.mjs src/features/query/statements.test.mjs src/features/welcome/news.test.mjs",
     "build:prepare": "corepack pnpm -w build:packages && corepack pnpm build:web",
     "build:driver-host": "node ../../scripts/package-driver-host.mjs",
     "build": "node ../../scripts/with-cargo.mjs tauri build --config ../../scripts/tauri-installer.json --no-sign",

@@ -160,8 +160,17 @@ export interface SavedScript {
   database: string | null;
   sql: string;
   favorite: boolean;
+  filePath: string | null;
+  groupId: string | null;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface ScriptGroup {
+  id: string;
+  name: string;
+  sortOrder: number;
+  createdAt: string;
 }
 
 export interface SaveScriptInput {
@@ -171,6 +180,8 @@ export interface SaveScriptInput {
   connectionId?: string | null;
   database?: string | null;
   sql: string;
+  filePath?: string | null;
+  groupId?: string | null;
   /** Marca como favorito no mesmo salvamento; false ou ausente não desfavorita. */
   favoriteOnSave?: boolean;
 }
@@ -194,6 +205,10 @@ export interface AppSettings {
   connectTimeoutSecs: number;
   statementTimeoutSecs: number;
   sidebarWidth: number;
+  /** Versão cujo aviso de novidades o usuário pediu para não ver de novo. */
+  newsSeenVersion: string | null;
+  /** Conexões que o agente pode consultar. A senha continua no cofre. */
+  mcpConnectionIds: string[];
 }
 
 export interface UpdateSettingsInput {
@@ -201,6 +216,20 @@ export interface UpdateSettingsInput {
   connectTimeoutSecs?: number;
   statementTimeoutSecs?: number;
   sidebarWidth?: number;
+  newsSeenVersion?: string | null;
+  mcpConnectionIds?: string[];
+}
+
+export type McpClient = "cursor" | "vscode" | "claude" | "windsurf";
+
+export interface InstallMcpResult {
+  path: string;
+}
+
+export interface McpClientStatus {
+  client: McpClient;
+  installed: boolean;
+  path: string;
 }
 
 export interface AppPaths {

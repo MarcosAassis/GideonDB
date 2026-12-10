@@ -18,7 +18,7 @@ const config = {
   statementTimeoutMs: 5_000,
 };
 
-test("MySQL local: sessão, catálogo, páginas, somente leitura, cancelamento e timeout", {
+test("MySQL local: sessão, catálogo, páginas, somente leitura, cancelamento e consulta longa", {
   skip: !enabled && "Defina GIDEONDB_MYSQL_TEST=1 para testar com MySQL local descartável.",
   timeout: 25_000,
 }, async (t) => {
@@ -39,7 +39,7 @@ test("MySQL local: sessão, catálogo, páginas, somente leitura, cancelamento e
     try {
       await execute("cleanup", `DROP TABLE IF EXISTS ${quoted}`);
     } finally {
-      for (const connectionId of ["main", "read-only", "timeout"]) {
+      for (const connectionId of ["main", "read-only", "long"]) {
         await call("disconnect", { connectionId });
       }
     }
@@ -95,7 +95,7 @@ test("MySQL local: sessão, catálogo, páginas, somente leitura, cancelamento e
   assert.ok((await catalogBeforeQuery).schemas.some((schema) => schema.name === config.database));
   assert.deepEqual((await execute("after-queued", "SELECT 42")).rows, [["42"]]);
 
-  await call("connect", { connectionId: "timeout", config: { ...config, statementTimeoutMs: 350 } });
-  await assert.rejects(execute("slow", "SELECT SLEEP(3)", 2, "timeout"), { code: "TIMEOUT" });
-  assert.deepEqual(await call("listSessions"), { connectionIds: ["main", "read-only"] });
+  await call("connect", { connectionId: "long", config: { ...config, statementTimeoutMs: 350 } });
+  assert.deepEqual((await execute("slow", "SELECT SLEEP(1)", 2, "long")).rows, [["0"]]);
+  assert.deepEqual(await call("listSessions"), { connectionIds: ["main", "read-only", "long"] });
 });

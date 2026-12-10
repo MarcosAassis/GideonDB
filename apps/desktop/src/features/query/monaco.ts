@@ -1,8 +1,11 @@
 import { engineKeywords } from "@gideondb/dialects";
 import * as monaco from "monaco-editor/editor/editor.api.js";
 import "monaco-editor/editor/contrib/clipboard/browser/clipboard.js";
+import "monaco-editor/editor/contrib/comment/browser/comment.js";
 import "monaco-editor/editor/contrib/find/browser/findController.js";
+import "monaco-editor/editor/contrib/multicursor/browser/multicursor.js";
 import "monaco-editor/editor/contrib/suggest/browser/suggestController.js";
+import "monaco-editor/editor/contrib/wordOperations/browser/wordOperations.js";
 import editorWorker from "monaco-editor/editor/editor.worker?worker";
 import "../../../node_modules/monaco-editor/min/vs/editor/editor.main.css";
 import { completeSql, type CompletionContext } from "./autocomplete";
@@ -43,6 +46,9 @@ export function ensureMonaco(): typeof monaco {
   };
 
   monaco.languages.register({ id: "sql" });
+  monaco.languages.setLanguageConfiguration("sql", {
+    comments: { lineComment: "--", blockComment: ["/*", "*/"] },
+  });
   monaco.languages.setMonarchTokensProvider("sql", {
     ignoreCase: true,
     keywords: [...new Set(Object.values(engineKeywords).flat())],

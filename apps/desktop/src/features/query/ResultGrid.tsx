@@ -1,6 +1,6 @@
 import type { QueryPage } from "@gideondb/contracts";
 import {
-  ArrowDownAZ, ArrowUpAZ, Braces, ChevronDown, CodeXml, FileSpreadsheet, FileText, TableProperties,
+  ArrowDownAZ, ArrowUpAZ, Braces, ChevronDown, CodeXml, FileSpreadsheet, FileText, SquareArrowOutUpRight, TableProperties,
 } from "lucide-react";
 import { useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent } from "react";
@@ -31,6 +31,8 @@ type FilterDraft = {
 type GridProps = {
   page: QueryPage;
   onExport: (kind: ResultFormat, data: ResultData) => void;
+  maximized?: boolean;
+  onToggleMaximize?: () => void;
 };
 
 function tsv(records: string[][]): string {
@@ -77,7 +79,7 @@ export function ResultGrid(props: GridProps) {
   return <ResultGridView key={`${props.page.queryId}:${props.page.offset}`} {...props} />;
 }
 
-function ResultGridView({ page, onExport }: GridProps) {
+function ResultGridView({ page, onExport, maximized = false, onToggleMaximize }: GridProps) {
   const id = useId();
   const scroller = useRef<HTMLDivElement>(null);
   const table = useRef<HTMLTableElement>(null);
@@ -580,6 +582,18 @@ function ResultGridView({ page, onExport }: GridProps) {
         </table>
       </div>
       <div className="result-grid-rail" role="group" aria-label="Ferramentas da grade">
+        {onToggleMaximize ? (
+          <button
+            type="button"
+            className="result-grid-maximize"
+            aria-label={maximized ? "Mostrar os outros resultados" : "Maximizar grade"}
+            aria-pressed={maximized}
+            title={maximized ? "Mostrar os outros resultados" : "Maximizar grade"}
+            onClick={onToggleMaximize}
+          >
+            <SquareArrowOutUpRight size={15} aria-hidden="true" />
+          </button>
+        ) : null}
         {RESULT_FORMATS.map(({ kind, label, key }) => {
           const Icon = formatIcons[kind];
           return (
@@ -621,7 +635,18 @@ function ResultGridView({ page, onExport }: GridProps) {
                 aria-label="Pesquisar valores da coluna"
                 placeholder="Pesquisar"
                 value={draft.search}
-                onChange={(event) => setDraft({ ...draft, search: event.currentTarget.value })}
+                onChange={(event) => {
+                  const search = event.currentTarget.value;
+                  setDraft((current) => {
+                    if (!current) return current;
+                    const term = search.trim().toLowerCase();
+                    if (!term) return { ...current, search };
+                    const selected = new Set(
+                      current.values.filter(({ label }) => label.toLowerCase().includes(term)).map(({ key }) => key),
+                    );
+                    return { ...current, search, selected };
+                  });
+                }}
               />
               <span aria-live="polite">{`${draft.selected.size} selecionado(s)`}</span>
             </div>

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { DriverError } from "../adapters/types.js";
-import { leadingKeyword, singleStatement } from "./sql.js";
+import { leadingKeyword, readOnlyStatement, singleStatement } from "./sql.js";
 
 test("aceita um select com ponto e vírgula e comentário final", () => {
   assert.equal(singleStatement("  select 1;  -- fim\n"), "select 1");
@@ -40,4 +40,22 @@ test("MySQL lê crases, escapes e comentários sem aceitar instruções adiciona
   assert.throws(() => singleStatement("select 1--2; select 2", "mysql"), /uma instrução/);
   assert.throws(() => singleStatement("select 1; /*!80000 DELETE FROM t */", "mysql"), /Comentários executáveis/);
   assert.throws(() => singleStatement("select `incompleto", "mysql"), /incompleta/);
+});
+
+test("o agente aceita consulta de leitura e recusa gravação", () => {
+  assert.equal(readOnlyStatement("select 1;"), "select 1");
+  assert.equal(readOnlyStatement("select 'delete' as texto"), "select 'delete' as texto");
+  assert.equal(readOnlyStatement("with cte as (select 1) select * from cte"), "with cte as (select 1) select * from cte");
+  assert.equal(readOnlyStatement("show create table pedidos", "mysql"), "show create table pedidos");
+  for (const sql of [
+    "insert into pedidos values (1)",
+    "update pedidos set nome = 'a'",
+    "delete from pedidos",
+    "select 1; delete from pedidos",
+    "with cte as (select 1) insert into pedidos select * from cte",
+    "select * from pedidos for update",
+    "explain delete from pedidos",
+  ]) {
+    assert.throws(() => readOnlyStatement(sql), /consulta de leitura|FOR UPDATE|uma instrução/);
+  }
 });

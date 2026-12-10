@@ -134,6 +134,40 @@ export function assertReadOnly(keyword: string, readOnly: boolean): void {
   }
 }
 
+const READ_HEAD = new Set(["select", "with", "show", "explain", "describe", "desc", "table", "values"]);
+const BLOCKED_WORD = new Set([
+  "insert", "update", "delete", "merge", "drop", "alter", "truncate", "grant", "revoke",
+  "exec", "execute", "call", "copy", "load", "replace", "rename", "vacuum", "outfile",
+  "dumpfile", "into", "set", "use", "begin", "commit", "rollback", "do", "lock",
+  "refresh", "reindex", "cluster", "import", "backup", "restore", "kill", "shutdown",
+  "handler", "prepare", "deallocate", "attach", "detach", "comment", "create",
+]);
+
+/** Uma consulta de leitura para o agente. Recusa gravação, trava e mais de um comando. */
+export function readOnlyStatement(sql: string, dialect?: "mysql"): string {
+  const statement = singleStatement(sql, dialect);
+  const words = sqlWords(statement, dialect === "mysql");
+  const head = words[0] ?? "";
+  if (!READ_HEAD.has(head)) {
+    throw new DriverError("INVALID_CONFIG", "O agente só executa consulta de leitura.");
+  }
+  for (let index = 0; index < words.length; index += 1) {
+    const word = words[index] ?? "";
+    const next = words[index + 1] ?? "";
+    if (word === "for" && (next === "update" || next === "share")) {
+      throw new DriverError("INVALID_CONFIG", "O agente não trava linhas. Tire o FOR UPDATE da consulta.");
+    }
+    if (!BLOCKED_WORD.has(word)) {
+      continue;
+    }
+    if (word === "create" && head === "show") {
+      continue;
+    }
+    throw new DriverError("INVALID_CONFIG", "O agente só executa consulta de leitura.");
+  }
+  return statement;
+}
+
 export function leadingKeyword(statement: string, dialect?: "mysql"): string {
   let index = skipIdle(statement, 0, dialect === "mysql");
   let word = "";
@@ -146,6 +180,100 @@ export function leadingKeyword(statement: string, dialect?: "mysql"): string {
     index += 1;
   }
   return word;
+}
+
+function sqlWords(sql: string, mysql: boolean): string[] {
+  const words: string[] = [];
+  let index = 0;
+  let state: "code" | "line" | "block" | "single" | "double" | "backtick" | "dollar" = "code";
+  let dollar = "";
+  while (index < sql.length) {
+    const current = sql[index] ?? "";
+    const next = sql[index + 1] ?? "";
+    if (state === "line") {
+      if (current === "\n" || (mysql && current === "\r")) {
+        state = "code";
+      }
+      index += 1;
+      continue;
+    }
+    if (state === "block") {
+      if (current === "*" && next === "/") {
+        state = "code";
+        index += 2;
+        continue;
+      }
+      index += 1;
+      continue;
+    }
+    if (state === "single" || state === "double" || state === "backtick") {
+      const quote = state === "single" ? "'" : state === "double" ? '"' : "`";
+      if ((current === quote && next === quote) || (mysql && state !== "backtick" && current === "\\" && next)) {
+        index += 2;
+        continue;
+      }
+      if (current === quote) {
+        state = "code";
+      }
+      index += 1;
+      continue;
+    }
+    if (state === "dollar") {
+      if (sql.startsWith(dollar, index)) {
+        state = "code";
+        index += dollar.length;
+        continue;
+      }
+      index += 1;
+      continue;
+    }
+    if (lineComment(sql, index, mysql)) {
+      state = "line";
+      index += current === "#" ? 1 : 2;
+      continue;
+    }
+    if (current === "/" && next === "*") {
+      rejectExecutableComment(sql, index, mysql);
+      state = "block";
+      index += 2;
+      continue;
+    }
+    if (current === "'") {
+      state = "single";
+      index += 1;
+      continue;
+    }
+    if (current === '"') {
+      state = "double";
+      index += 1;
+      continue;
+    }
+    if (mysql && current === "`") {
+      state = "backtick";
+      index += 1;
+      continue;
+    }
+    if (!mysql && current === "$") {
+      const tag = dollarTag(sql, index);
+      if (tag) {
+        state = "dollar";
+        dollar = tag;
+        index += tag.length;
+        continue;
+      }
+    }
+    if (/[A-Za-z_]/.test(current)) {
+      let word = "";
+      while (index < sql.length && /[A-Za-z_]/.test(sql[index] ?? "")) {
+        word += (sql[index] ?? "").toLowerCase();
+        index += 1;
+      }
+      words.push(word);
+      continue;
+    }
+    index += 1;
+  }
+  return words;
 }
 
 function dollarTag(sql: string, index: number): string | null {

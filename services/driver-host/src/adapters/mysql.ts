@@ -120,7 +120,7 @@ function collect(session: Session, active: QueryState, sql: string): Promise<Res
   return new Promise((resolve, reject) => {
     active.abort = reject;
     let set = -1;
-    session.client.query({ sql, rowsAsArray: true, timeout: session.config.statementTimeoutMs })
+    session.client.query({ sql, rowsAsArray: true })
       .on("fields", (fields: FieldPacket[] | undefined) => {
         set++;
         if (set === 0 && fields) {
@@ -184,8 +184,8 @@ export function createMysqlAdapter(): SessionAdapter {
     while (session.active?.completion) await session.active.completion.catch(() => {});
     if (sessions.get(id) !== session) throw new DriverError("UNREACHABLE", "A sessão MySQL foi encerrada.");
     const pending = values
-      ? session.client.promise().execute<T>({ sql, timeout: session.config.statementTimeoutMs }, values)
-      : session.client.promise().query<T>({ sql, timeout: session.config.statementTimeoutMs });
+      ? session.client.promise().execute<T>(sql, values)
+      : session.client.promise().query<T>(sql);
     session.metadata.add(pending);
     try {
       const [rows] = await pending;

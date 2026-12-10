@@ -134,7 +134,7 @@ function factsFor(connection: Connection): Array<{ label: string; value: string 
     { label: "Somente leitura", value: connection.readOnly ? "Sim" : "Não" },
     {
       label: "Timeouts",
-      value: `${connection.connectTimeoutSecs}s conexão · ${connection.statementTimeoutSecs}s comando`,
+      value: `${connection.connectTimeoutSecs}s para conectar · consulta sem limite de tempo`,
     },
   );
   return facts;

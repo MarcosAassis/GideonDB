@@ -1,0 +1,264 @@
+import { useEffect, useRef, useState } from "react";
+import { ensureMonaco } from "../features/query/monaco";
+import { Button, Dialog } from "../shared/ui";
+
+export interface KeyCommand {
+  id: string;
+  label: string;
+  defaultShortcut: string;
+  /** Comandos do editor continuam no Monaco. Os demais o aplicativo escuta. */
+  scope: "window" | "editor";
+  monaco?: string;
+}
+
+export const KEY_COMMANDS: KeyCommand[] = [
+  { id: "new-query", label: "Nova consulta", defaultShortcut: "Ctrl+N", scope: "window" },
+  { id: "new-connection", label: "Nova conexão", defaultShortcut: "", scope: "window" },
+  { id: "open-sql-file", label: "Abrir o arquivo", defaultShortcut: "Ctrl+O", scope: "window" },
+  { id: "open-folder", label: "Abrir a pasta", defaultShortcut: "Ctrl+K Ctrl+O", scope: "window" },
+  { id: "open-recent", label: "Abrir recente", defaultShortcut: "", scope: "window" },
+  { id: "save-script", label: "Salvar script", defaultShortcut: "Ctrl+S", scope: "window" },
+  { id: "close-query", label: "Fechar aba", defaultShortcut: "", scope: "window" },
+  { id: "palette", label: "Mostrar todos os comandos", defaultShortcut: "Ctrl+Shift+P", scope: "window" },
+  { id: "toggle-connections", label: "Mostrar ou ocultar o painel de conexões", defaultShortcut: "Ctrl+B", scope: "window" },
+  { id: "toggle-results", label: "Mostrar ou ocultar resultados", defaultShortcut: "Ctrl+R", scope: "window" },
+  { id: "undo", label: "Desfazer", defaultShortcut: "Ctrl+Z", scope: "editor", monaco: "undo" },
+  { id: "redo", label: "Refazer", defaultShortcut: "Ctrl+Y", scope: "editor", monaco: "redo" },
+  { id: "cut", label: "Recortar", defaultShortcut: "Ctrl+X", scope: "editor", monaco: "editor.action.clipboardCutAction" },
+  { id: "copy", label: "Copiar", defaultShortcut: "Ctrl+C", scope: "editor", monaco: "editor.action.clipboardCopyAction" },
+  { id: "paste", label: "Colar", defaultShortcut: "Ctrl+V", scope: "editor", monaco: "editor.action.clipboardPasteAction" },
+  { id: "find", label: "Localizar no editor", defaultShortcut: "Ctrl+F", scope: "editor", monaco: "actions.find" },
+  { id: "replace", label: "Substituir no editor", defaultShortcut: "Ctrl+H", scope: "editor", monaco: "editor.action.startFindReplaceAction" },
+  { id: "select-all", label: "Selecionar tudo no editor", defaultShortcut: "Ctrl+A", scope: "editor", monaco: "editor.action.selectAll" },
+];
+
+const STORAGE_KEY = "gideondb-keybindings";
+const RECENT_KEY = "gideondb-recent-sql";
+
+export type KeyOverrides = Record<string, string>;
+
+export function loadOverrides(): KeyOverrides {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "{}") as unknown;
+    if (!parsed || typeof parsed !== "object") return {};
+    const next: KeyOverrides = {};
+    for (const command of KEY_COMMANDS) {
+      const value = (parsed as Record<string, unknown>)[command.id];
+      if (typeof value === "string" && (value === "" || isShortcut(value))) next[command.id] = value;
+    }
+    return next;
+  } catch {
+    return {};
+  }
+}
+
+export function saveOverrides(overrides: KeyOverrides) {
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(overrides));
+}
+
+export function shortcutFor(id: string, overrides: KeyOverrides): string {
+  if (Object.prototype.hasOwnProperty.call(overrides, id)) return overrides[id] ?? "";
+  return KEY_COMMANDS.find((command) => command.id === id)?.defaultShortcut ?? "";
+}
+
+export function formatCombo(event: KeyboardEvent): string {
+  if (["Control", "Shift", "Alt", "Meta"].includes(event.key)) return "";
+  const parts: string[] = [];
+  if (event.ctrlKey || event.metaKey) parts.push("Ctrl");
+  if (event.altKey) parts.push("Alt");
+  if (event.shiftKey) parts.push("Shift");
+  parts.push(event.key.length === 1 ? event.key.toUpperCase() : event.key);
+  return parts.join("+");
+}
+
+export function matchShortcut(sequence: string, overrides: KeyOverrides): KeyCommand | null {
+  return KEY_COMMANDS.find((command) => shortcutFor(command.id, overrides) === sequence) ?? null;
+}
+
+export function assignShortcut(overrides: KeyOverrides, id: string, shortcut: string): KeyOverrides {
+  const next = { ...overrides };
+  if (shortcut) {
+    for (const command of KEY_COMMANDS) {
+      if (command.id !== id && shortcutFor(command.id, next) === shortcut) next[command.id] = "";
+    }
+  }
+  const command = KEY_COMMANDS.find((item) => item.id === id);
+  if (command && shortcut === command.defaultShortcut) delete next[id];
+  else next[id] = shortcut;
+  return next;
+}
+
+export interface RecentSqlFile {
+  path: string;
+  name: string;
+}
+
+export function readRecentSql(): RecentSqlFile[] {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(RECENT_KEY) ?? "[]") as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((item): item is RecentSqlFile =>
+      !!item && typeof item === "object" && typeof item.path === "string" && typeof item.name === "string",
+    ).slice(0, 10);
+  } catch {
+    return [];
+  }
+}
+
+export function rememberRecentSql(file: RecentSqlFile) {
+  const next = [file, ...readRecentSql().filter((item) => item.path !== file.path)].slice(0, 10);
+  localStorage.setItem(RECENT_KEY, JSON.stringify(next));
+}
+
+export function ShortcutKeys({ shortcut }: { shortcut: string }) {
+  if (!shortcut.trim()) return <span className="shortcut-unbound">Não Associado</span>;
+  return (
+    <span className="shortcut-keys">
+      {shortcut.trim().split(/\s+/).map((chord, chordIndex) => (
+        <span key={`${chord}-${chordIndex}`} className="shortcut-chord">
+          {chord.split("+").map((part, partIndex) => (
+            <span key={`${part}-${partIndex}`}>
+              {partIndex > 0 ? <span className="shortcut-plus">+</span> : null}
+              <kbd>{part}</kbd>
+            </span>
+          ))}
+        </span>
+      ))}
+    </span>
+  );
+}
+
+function isShortcut(value: string): boolean {
+  return value.split(/\s+/).every((piece) => /^(Ctrl\+)?(Alt\+)?(Shift\+)?[^+\s]+$/.test(piece));
+}
+
+let editorBindings: { dispose(): void } | null = null;
+
+export function applyEditorKeybindings(overrides: KeyOverrides) {
+  const monaco = ensureMonaco();
+  editorBindings?.dispose();
+  const rules: { keybinding: number; command: string | null }[] = [];
+  for (const command of KEY_COMMANDS) {
+    if (command.scope !== "editor" || !command.monaco) continue;
+    const shortcut = shortcutFor(command.id, overrides);
+    if (shortcut === command.defaultShortcut || shortcut.includes(" ")) continue;
+    const previous = monacoCombo(monaco, command.defaultShortcut);
+    const next = shortcut ? monacoCombo(monaco, shortcut) : null;
+    if (previous) rules.push({ keybinding: previous, command: null });
+    if (next) rules.push({ keybinding: next, command: command.monaco });
+  }
+  editorBindings = monaco.editor.addKeybindingRules(rules);
+}
+
+function monacoCombo(monaco: ReturnType<typeof ensureMonaco>, shortcut: string): number | null {
+  const [combo] = shortcut.split(/\s+/);
+  if (!combo) return null;
+  let value = 0;
+  if (combo.includes("Ctrl+")) value |= monaco.KeyMod.CtrlCmd;
+  if (combo.includes("Alt+")) value |= monaco.KeyMod.Alt;
+  if (combo.includes("Shift+")) value |= monaco.KeyMod.Shift;
+  const key = combo.split("+").at(-1) ?? "";
+  const code = monacoCode(monaco, key);
+  if (code == null) return null;
+  return value | code;
+}
+
+function monacoCode(monaco: ReturnType<typeof ensureMonaco>, key: string): number | null {
+  const codes = monaco.KeyCode as unknown as Record<string, number>;
+  if (/^[A-Z]$/.test(key)) return codes[`Key${key}`] ?? null;
+  if (/^[0-9]$/.test(key)) return codes[`Digit${key}`] ?? null;
+  return codes[key] ?? null;
+}
+
+export function KeybindingsDialog({
+  overrides,
+  onChange,
+  onReset,
+  onClose,
+}: {
+  overrides: KeyOverrides;
+  onChange: (id: string, shortcut: string) => void;
+  onReset: () => void;
+  onClose: () => void;
+}) {
+  const [recording, setRecording] = useState<string | null>(null);
+  const [pending, setPending] = useState("");
+  const [query, setQuery] = useState("");
+  const term = query.trim().toLowerCase();
+  const commands = KEY_COMMANDS.filter((command) => command.label.toLowerCase().includes(term));
+  const onChangeRef = useRef(onChange);
+  onChangeRef.current = onChange;
+
+  useEffect(() => {
+    if (!recording) return;
+    const id = recording;
+    let chord = "";
+    let timer = 0;
+    function commit(shortcut: string) {
+      window.clearTimeout(timer);
+      onChangeRef.current(id, shortcut);
+      setRecording(null);
+      setPending("");
+    }
+    function onKey(event: KeyboardEvent) {
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.key === "Escape") {
+        window.clearTimeout(timer);
+        setRecording(null);
+        setPending("");
+        return;
+      }
+      if (event.key === "Backspace") {
+        commit("");
+        return;
+      }
+      const piece = formatCombo(event);
+      if (!piece) return;
+      if (!chord && piece === "Ctrl+K") {
+        chord = piece;
+        setPending("Ctrl+K");
+        timer = window.setTimeout(() => commit("Ctrl+K"), 1200);
+        return;
+      }
+      commit(chord ? `${chord} ${piece}` : piece);
+    }
+    window.addEventListener("keydown", onKey, true);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("keydown", onKey, true);
+    };
+  }, [recording]);
+
+  return (
+    <Dialog title="Atalhos de teclado" onClose={onClose}>
+      <p>Clique no atalho e pressione a combinação nova. Backspace deixa o comando sem atalho. Esc cancela. Executar a consulta continua em F5 e Ctrl+Enter.</p>
+      <label className="field">
+        <span>Pesquisar</span>
+        <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Nome do comando" />
+      </label>
+      <ul className="keybinding-list">
+        {commands.map((command) => {
+          const shortcut = recording === command.id && pending ? pending : shortcutFor(command.id, overrides);
+          return (
+            <li key={command.id}>
+              <span>{command.label}</span>
+              <button
+                type="button"
+                className={recording === command.id ? "recording" : ""}
+                aria-label={`Atalho de ${command.label}`}
+                onClick={() => { setPending(""); setRecording(command.id); }}
+              >
+                <ShortcutKeys shortcut={shortcut} />
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+      <div className="form-actions">
+        <Button onClick={onReset}>Restaurar padrões</Button>
+        <Button variant="primary" onClick={onClose}>Fechar</Button>
+      </div>
+    </Dialog>
+  );
+}

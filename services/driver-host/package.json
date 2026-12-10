@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "test": "tsc -p tsconfig.json && node --test dist/safety/redact.test.js dist/safety/sql.test.js dist/rpc/dispatch.test.js dist/rpc/sqlserver.integration.test.js dist/rpc/mysql.integration.test.js dist/adapters/postgres.test.js dist/adapters/sqlserver.test.js dist/adapters/oracle.test.js dist/adapters/sspi.test.js",
+    "test": "tsc -p tsconfig.json && node --test dist/safety/redact.test.js dist/safety/sql.test.js dist/rpc/dispatch.test.js dist/rpc/sqlserver.integration.test.js dist/rpc/mysql.integration.test.js dist/adapters/postgres.test.js dist/adapters/sqlserver.test.js dist/adapters/oracle.test.js dist/adapters/sspi.test.js dist/mcp/credential.test.js dist/mcp/session.test.js dist/mcp/protocol.test.js dist/mcp/store.test.js",
     "test:integration:mysql": "tsc -p tsconfig.json && node --test dist/rpc/mysql.integration.test.js",
     "test:integration:sqlserver": "tsc -p tsconfig.json && node --test dist/rpc/sqlserver.integration.test.js"
   },

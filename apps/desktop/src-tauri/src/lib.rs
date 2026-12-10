@@ -4,6 +4,7 @@ mod db;
 mod driver_host;
 mod error;
 mod logging;
+mod mcp_config;
 mod models;
 mod secrets;
 
@@ -78,8 +79,19 @@ pub fn run() {
             commands::save_script,
             commands::set_script_favorite,
             commands::delete_script,
+            commands::list_script_groups,
+            commands::create_script_group,
+            commands::rename_script_group,
+            commands::delete_script_group,
+            commands::set_script_group,
+            commands::write_sql_file,
             commands::write_export_file,
+            commands::read_sql_file,
+            commands::list_sql_files,
             commands::ping_driver_host,
+            commands::install_mcp,
+            commands::mcp_clients,
+            commands::remove_mcp,
         ])
         .run(tauri::generate_context!())
         .expect("falha ao iniciar o GideonDB");

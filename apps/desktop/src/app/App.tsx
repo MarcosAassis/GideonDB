@@ -1,20 +1,29 @@
 import type { AppSettings, ThemePreference } from "@gideondb/contracts";
 import { getVersion } from "@tauri-apps/api/app";
-import { Database, Download, FileCode2, History, Monitor, Moon, PanelLeftClose, Settings, Star, Sun } from "lucide-react";
+import { open } from "@tauri-apps/plugin-dialog";
+import { Bot, Database, Download, FileCode2, History, Monitor, Moon, PanelLeftClose, Settings, Star, Sun } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { AgentPanel } from "../features/agent/AgentPanel";
 import { ConnectionsView } from "../features/connections/ConnectionsView";
 import { FavoritesView } from "../features/favorites/FavoritesView";
 import { HistoryView } from "../features/history/HistoryView";
 import { ScriptsView } from "../features/scripts/ScriptsView";
 import { SettingsView } from "../features/settings/SettingsView";
+import { shouldShowNews } from "../features/welcome/news";
+import { WhatsNew } from "../features/welcome/WhatsNew";
 import { Dialog } from "../shared/ui";
 import { api, errorMessage } from "./api";
+import {
+  applyEditorKeybindings, assignShortcut, formatCombo, loadOverrides, matchShortcut, rememberRecentSql,
+  readRecentSql, saveOverrides, shortcutFor, type KeyOverrides, KeybindingsDialog,
+} from "./keybindings";
 import type { MenuSections, QueryMenuCommand, QueryMenuState, WorkbenchRequest } from "./menuCommands";
 import { ToastProvider, useToast } from "./toast";
 import { TopMenu } from "./TopMenu";
 import { updateStatus, useAppUpdate } from "./updates";
 
 type Section = "connections" | "history" | "favorites" | "scripts" | "settings";
+type Sidebar = "connections" | "agent";
 
 interface PendingSql {
   connectionId: string;
@@ -24,10 +33,13 @@ interface PendingSql {
   scriptName?: string | null;
   favorite?: boolean;
   database?: string | null;
+  filePath?: string | null;
+  groupId?: string | null;
 }
 
 const NAV = [
   { id: "connections" as const, label: "Conexões", icon: Database, enabled: true, phase: "" },
+  { id: "agent" as const, label: "Agente", icon: Bot, enabled: true, phase: "" },
   { id: "history" as const, label: "Histórico", icon: History, enabled: true, phase: "" },
   { id: "favorites" as const, label: "Favoritos", icon: Star, enabled: true, phase: "" },
   { id: "scripts" as const, label: "Scripts SQL", icon: FileCode2, enabled: true, phase: "" },
@@ -59,19 +71,29 @@ function Shell() {
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [bootError, setBootError] = useState<string | null>(null);
   const [section, setSection] = useState<Section>("connections");
+  const [sidebar, setSidebar] = useState<Sidebar>("connections");
   const [connectionsOpen, setConnectionsOpen] = useState(true);
   const [cascadeNode, setCascadeNode] = useState<HTMLDivElement | null>(null);
   const [pendingSql, setPendingSql] = useState<PendingSql | null>(null);
   const [workbenchRequest, setWorkbenchRequest] = useState<WorkbenchRequest | null>(null);
   const [queryMenu, setQueryMenu] = useState<QueryMenuState | null>(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
-  const [help, setHelp] = useState<"shortcuts" | "about" | null>(null);
+  const [help, setHelp] = useState<"about" | null>(null);
+  const [overrides, setOverrides] = useState<KeyOverrides>(loadOverrides);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [folderFiles, setFolderFiles] = useState<{ name: string; path: string }[] | null>(null);
+  const [recentOpen, setRecentOpen] = useState(false);
   const [appVersion, setAppVersion] = useState<string>();
+  const [newsClosed, setNewsClosed] = useState(false);
   const [focusId, setFocusId] = useState<string | null>(null);
   const [status, setStatus] = useState("Nenhuma conexão ativa");
   const widthRef = useRef(settings?.sidebarWidth ?? 300);
   const sectionRef = useRef<Section>("connections");
+  const sidebarRef = useRef<Sidebar>("connections");
+  const panelRef = useRef(true);
   sectionRef.current = section;
+  sidebarRef.current = sidebar;
+  panelRef.current = connectionsOpen;
 
   useEffect(() => {
     void api
@@ -82,45 +104,159 @@ function Shell() {
         applyTheme(next.theme);
       })
       .catch((error: unknown) => setBootError(errorMessage(error)));
+    void getVersion().then(setAppVersion).catch(() => undefined);
   }, []);
 
   const onStatus = useCallback((text: string) => setStatus(text), []);
 
-  const toggleConnections = useCallback(() => {
-    if (sectionRef.current !== "connections") {
-      setSection("connections");
-      setConnectionsOpen(true);
-    } else {
-      setConnectionsOpen((open) => !open);
+  const showSidebar = useCallback((mode: Sidebar) => {
+    if (sectionRef.current === "connections" && sidebarRef.current === mode && panelRef.current) {
+      setConnectionsOpen(false);
+      return;
     }
+    setSidebar(mode);
+    setSection("connections");
+    setConnectionsOpen(true);
   }, []);
+  const toggleConnections = useCallback(() => showSidebar("connections"), [showSidebar]);
 
-  const requestWorkbench = useCallback((kind: WorkbenchRequest["kind"]) => {
+  const requestWorkbench = useCallback((kind: "new-query" | "new-connection") => {
     setSection("connections");
     setWorkbenchRequest({ kind });
   }, []);
 
   const clearWorkbenchRequest = useCallback(() => setWorkbenchRequest(null), []);
   const runQueryCommand = (command: QueryMenuCommand) => queryMenu?.run(command);
+  const openSqlPath = useCallback(async (path: string) => {
+    const file = await api.readSqlFile(path);
+    rememberRecentSql({ path: file.path, name: file.name });
+    setSection("connections");
+    setConnectionsOpen(true);
+    setWorkbenchRequest({ kind: "open-sql", sql: file.sql, name: file.name, path: file.path });
+  }, []);
+
+  const openSqlFile = useCallback(async () => {
+    try {
+      const selected = await open({
+        title: "Abrir arquivo SQL",
+        filters: [{ name: "SQL", extensions: ["sql"] }],
+        multiple: false,
+      });
+      if (typeof selected !== "string" || selected.trim() === "") {
+        return;
+      }
+      await openSqlPath(selected);
+    } catch (error: unknown) {
+      pushToast("error", errorMessage(error));
+    }
+  }, [openSqlPath, pushToast]);
+
+  const openFolder = useCallback(async () => {
+    try {
+      const selected = await open({ title: "Abrir pasta", directory: true, multiple: false });
+      if (typeof selected !== "string" || selected.trim() === "") return;
+      const files = await api.listSqlFiles(selected);
+      if (files.length === 0) {
+        pushToast("error", "Nenhum arquivo SQL nesta pasta.");
+        return;
+      }
+      if (files.length === 1) {
+        await openSqlPath(files[0].path);
+        return;
+      }
+      setFolderFiles(files);
+    } catch (error: unknown) {
+      pushToast("error", errorMessage(error));
+    }
+  }, [openSqlPath, pushToast]);
+
+  const openRecent = useCallback(async () => {
+    const recent = readRecentSql();
+    if (recent.length === 0) {
+      pushToast("error", "Nenhum arquivo recente.");
+      return;
+    }
+    if (recent.length === 1) {
+      try {
+        await openSqlPath(recent[0].path);
+      } catch (error: unknown) {
+        pushToast("error", errorMessage(error));
+      }
+      return;
+    }
+    setRecentOpen(true);
+  }, [openSqlPath, pushToast]);
+
+  const shortcutRunRef = useRef<(id: string) => void>(() => undefined);
+  shortcutRunRef.current = (id) => {
+    if (id === "new-query") requestWorkbench("new-query");
+    else if (id === "new-connection") requestWorkbench("new-connection");
+    else if (id === "open-sql-file") void openSqlFile();
+    else if (id === "open-folder") void openFolder();
+    else if (id === "open-recent") void openRecent();
+    else if (id === "save-script" && queryMenu?.canSave) queryMenu.run("save-script");
+    else if (id === "close-query" && queryMenu?.canClose) queryMenu.run("close-query");
+    else if (id === "palette") setPaletteOpen(true);
+    else if (id === "toggle-connections") toggleConnections();
+    else if (id === "toggle-results" && queryMenu) queryMenu.run("toggle-results");
+  };
+
+  useEffect(() => { applyEditorKeybindings(overrides); }, [overrides]);
 
   useEffect(() => {
+    let chord = "";
+    let timer = 0;
     function onKey(event: KeyboardEvent) {
-      if (event.defaultPrevented || event.repeat || !(event.ctrlKey || event.metaKey) || event.altKey || document.querySelector("[aria-modal=true]")) return;
-      const key = event.key.toLowerCase();
-      const action = event.shiftKey
-        ? key === "p" ? () => setPaletteOpen(true) : null
-        : key === "b" || key === "\\" ? toggleConnections
-        : key === "n" ? () => requestWorkbench("new-connection")
-        : key === "s" && queryMenu?.canSave ? () => queryMenu.run("save-script")
-        : null;
-      if (!action) return;
-      event.preventDefault();
-      action();
+      if (event.repeat || ["Control", "Shift", "Alt", "Meta"].includes(event.key)) return;
+      if (document.querySelector(".top-menu-popup, .top-palette, [aria-modal=true], .workspace-menu")) return;
+      const piece = formatCombo(event);
+      if (!piece) return;
+      const sequence = chord ? `${chord} ${piece}` : piece;
+      const matched = matchShortcut(sequence, overrides);
+      if (matched) {
+        chord = "";
+        window.clearTimeout(timer);
+        if (matched.scope === "editor") return;
+        if (event.defaultPrevented && !sequence.includes(" ")) return;
+        event.preventDefault();
+        shortcutRunRef.current(matched.id);
+        return;
+      }
+      if (!chord && piece === "Ctrl+K" && !event.defaultPrevented) {
+        chord = piece;
+        window.clearTimeout(timer);
+        timer = window.setTimeout(() => { chord = ""; }, 1500);
+        return;
+      }
+      if (chord) {
+        chord = "";
+        window.clearTimeout(timer);
+      }
+      if (!event.defaultPrevented && piece === "Ctrl+\\" && shortcutFor("toggle-connections", overrides) === "Ctrl+B") {
+        event.preventDefault();
+        shortcutRunRef.current("toggle-connections");
+      }
     }
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [queryMenu, requestWorkbench, toggleConnections]);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [overrides]);
   const clearPendingSql = useCallback(() => setPendingSql(null), []);
+
+  async function closeNews(dismiss: boolean) {
+    if (dismiss && appVersion) {
+      try {
+        const next = await api.updateSettings({ newsSeenVersion: appVersion });
+        setSettings(next);
+      } catch (error: unknown) {
+        pushToast("error", errorMessage(error));
+        return;
+      }
+    }
+    setNewsClosed(true);
+  }
 
   function changeSidebar(width: number) {
     widthRef.current = width;
@@ -169,36 +305,45 @@ function Shell() {
   const ThemeIcon = settings.theme === "dark" ? Moon : settings.theme === "light" ? Sun : Monitor;
   const panelOpen = connectionsOpen && section === "connections";
   const currentQuery = section === "connections" ? queryMenu : null;
-  const editAction = (id: QueryMenuCommand, label: string, shortcut: string) => ({
-    id, label, shortcut, disabled: !currentQuery, run: () => runQueryCommand(id),
+  const bound = (id: string) => shortcutFor(id, overrides) || undefined;
+  const editAction = (id: QueryMenuCommand, label: string) => ({
+    id, label, shortcut: bound(id), disabled: !currentQuery, run: () => runQueryCommand(id),
   });
+  const welcomeActions = [
+    { id: "palette", label: "Mostrar todos os comandos", shortcut: shortcutFor("palette", overrides), run: () => setPaletteOpen(true) },
+    { id: "open-sql-file", label: "Abrir o arquivo", shortcut: shortcutFor("open-sql-file", overrides), run: () => void openSqlFile() },
+    { id: "open-folder", label: "Abrir a pasta", shortcut: shortcutFor("open-folder", overrides), run: () => void openFolder() },
+    { id: "open-recent", label: "Abrir recente", shortcut: shortcutFor("open-recent", overrides), run: () => void openRecent() },
+  ];
   const menus: MenuSections = {
     file: [
-      { id: "new-query", label: "Nova consulta", run: () => requestWorkbench("new-query") },
-      { id: "new-connection", label: "Nova conexão", shortcut: "Ctrl+N", run: () => requestWorkbench("new-connection") },
+      { id: "new-query", label: "Nova consulta", shortcut: bound("new-query"), run: () => requestWorkbench("new-query") },
+      { id: "new-connection", label: "Nova conexão", shortcut: bound("new-connection"), run: () => requestWorkbench("new-connection") },
       { id: "open-script", label: "Abrir script salvo", run: () => setSection("scripts") },
+      { id: "open-sql-file", label: "Abrir arquivo SQL…", shortcut: bound("open-sql-file"), run: () => void openSqlFile() },
       null,
-      { id: "save-script", label: "Salvar script…", shortcut: "Ctrl+S", disabled: !currentQuery?.canSave, run: () => runQueryCommand("save-script") },
+      { id: "save-script", label: "Salvar script…", shortcut: bound("save-script"), disabled: !currentQuery?.canSave, run: () => runQueryCommand("save-script") },
       { id: "export-result", label: "Exportar resultado…", disabled: !currentQuery?.canExport, run: () => runQueryCommand("export-result") },
-      { id: "close-query", label: "Fechar aba", disabled: !currentQuery?.canClose, run: () => runQueryCommand("close-query") },
+      { id: "close-query", label: "Fechar aba", shortcut: bound("close-query"), disabled: !currentQuery?.canClose, run: () => runQueryCommand("close-query") },
     ],
     edit: [
-      editAction("undo", "Desfazer", "Ctrl+Z"), editAction("redo", "Refazer", "Ctrl+Y"), null,
-      editAction("cut", "Recortar", "Ctrl+X"), editAction("copy", "Copiar", "Ctrl+C"), editAction("paste", "Colar", "Ctrl+V"), null,
-      editAction("find", "Localizar no editor", "Ctrl+F"), editAction("replace", "Substituir no editor", "Ctrl+H"),
-      editAction("select-all", "Selecionar tudo no editor", "Ctrl+A"),
+      editAction("undo", "Desfazer"), editAction("redo", "Refazer"), null,
+      editAction("cut", "Recortar"), editAction("copy", "Copiar"), editAction("paste", "Colar"), null,
+      editAction("find", "Localizar no editor"), editAction("replace", "Substituir no editor"),
+      editAction("select-all", "Selecionar tudo no editor"),
     ],
     view: [
-      { id: "palette", label: "Paleta de comandos…", shortcut: "Ctrl+Shift+P", run: () => setPaletteOpen(true) }, null,
-      { id: "connections", label: panelOpen ? "Ocultar painel de conexões" : "Mostrar painel de conexões", shortcut: "Ctrl+B", run: toggleConnections },
-      { id: "results", label: currentQuery?.resultsOpen ? "Ocultar resultados" : "Mostrar resultados", shortcut: "Ctrl+R", disabled: !currentQuery, run: () => runQueryCommand("toggle-results") },
+      { id: "palette", label: "Paleta de comandos…", shortcut: bound("palette"), run: () => setPaletteOpen(true) }, null,
+      { id: "connections", label: panelOpen && sidebar === "connections" ? "Ocultar painel de conexões" : "Mostrar painel de conexões", shortcut: bound("toggle-connections"), run: toggleConnections },
+      { id: "agent", label: panelOpen && sidebar === "agent" ? "Ocultar painel do agente" : "Mostrar painel do agente", run: () => showSidebar("agent") },
+      { id: "results", label: currentQuery?.resultsOpen ? "Ocultar resultados" : "Mostrar resultados", shortcut: bound("toggle-results"), disabled: !currentQuery, run: () => runQueryCommand("toggle-results") },
       { id: "history", label: "Histórico de consultas", run: () => setSection("history") },
       { id: "favorites", label: "Favoritos", run: () => setSection("favorites") }, null,
       { id: "theme", label: "Alternar tema", run: cycleTheme },
       { id: "settings", label: "Configurações", run: () => setSection("settings") },
     ],
     help: [
-      { id: "shortcuts", label: "Atalhos de teclado", run: () => setHelp("shortcuts") },
+      { id: "shortcuts", label: "Configurar atalhos de teclado", run: () => setShortcutsOpen(true) },
       { id: "updates", label: "Verificar atualizações…", disabled: !updates.enabled || updates.busy, run: () => {
         setSection("settings");
         void updates.checkForUpdate(true);
@@ -221,26 +366,22 @@ function Shell() {
       <nav className="activity" aria-label="Principal">
         {NAV.map((item) => {
           const Icon = item.icon;
-          const current =
-            item.id === "connections" ? panelOpen : item.enabled && section === item.id;
+          const current = item.id === "connections" || item.id === "agent"
+            ? panelOpen && sidebar === item.id
+            : item.enabled && section === item.id;
           return (
             <button
               key={item.id}
               type="button"
               className="activity-button"
               aria-current={current ? "page" : undefined}
-              aria-expanded={item.id === "connections" ? panelOpen : undefined}
+              aria-expanded={item.id === "connections" || item.id === "agent" ? current : undefined}
               disabled={!item.enabled}
               title={item.enabled ? item.label : `${item.label} · ${item.phase}`}
               aria-label={item.enabled ? item.label : `${item.label}, ${item.phase}`}
               onClick={() => {
-                if (item.id === "connections") {
-                  if (section === "connections") {
-                    setConnectionsOpen((open) => !open);
-                    return;
-                  }
-                  setSection("connections");
-                  setConnectionsOpen(true);
+                if (item.id === "connections" || item.id === "agent") {
+                  showSidebar(item.id);
                   return;
                 }
                 if (item.id === "history" || item.id === "settings" || item.id === "favorites" || item.id === "scripts") {
@@ -262,7 +403,7 @@ function Shell() {
             className="resizer"
             role="separator"
             aria-orientation="vertical"
-            aria-label="Redimensionar conexões"
+            aria-label={sidebar === "agent" ? "Redimensionar agente" : "Redimensionar conexões"}
             tabIndex={0}
             onPointerDown={(event) => {
               const startX = event.clientX;
@@ -282,18 +423,30 @@ function Shell() {
             }}
           />
           <header className="panel-title">
-            <span>Conexões</span>
+            <span>{sidebar === "agent" ? "Agente" : "Conexões"}</span>
             <button
               type="button"
               className="panel-hide"
-              aria-label="Ocultar conexões"
-              title="Ocultar conexões (Ctrl+B)"
+              aria-label={sidebar === "agent" ? "Ocultar agente" : "Ocultar conexões"}
+              title={sidebar === "agent" ? "Ocultar agente" : "Ocultar conexões (Ctrl+B)"}
               onClick={() => setConnectionsOpen(false)}
             >
               <PanelLeftClose size={16} />
             </button>
           </header>
-          <div className="panel-body" ref={setCascadeNode} />
+          {sidebar === "agent" ? (
+            <div className="panel-body">
+              <AgentPanel
+                settings={settings}
+                onChange={(next) => {
+                  setSettings(next);
+                  widthRef.current = next.sidebarWidth;
+                }}
+              />
+            </div>
+          ) : (
+            <div className="panel-body" ref={setCascadeNode} />
+          )}
         </aside>
       ) : null}
       <main className="workspace">
@@ -310,6 +463,10 @@ function Shell() {
             workbenchRequest={workbenchRequest}
             onWorkbenchConsumed={clearWorkbenchRequest}
             onQueryMenu={setQueryMenu}
+            onOpenSqlFile={() => void openSqlFile()}
+            onCommandPalette={() => setPaletteOpen(true)}
+            welcomeActions={welcomeActions}
+            resultsShortcut={shortcutFor("toggle-results", overrides)}
           />
         </div>
         {section === "history" ? (
@@ -344,6 +501,8 @@ function Shell() {
                 scriptName: script.name,
                 favorite: true,
                 database: script.database,
+                filePath: script.filePath,
+                groupId: script.groupId,
               });
               setConnectionsOpen(true);
               setSection("connections");
@@ -364,6 +523,8 @@ function Shell() {
                 scriptName: script.name,
                 favorite: script.favorite,
                 database: script.database,
+                filePath: script.filePath,
+                groupId: script.groupId,
               });
               setConnectionsOpen(true);
               setSection("connections");
@@ -397,16 +558,50 @@ function Shell() {
         ) : null}
         <span>{status}</span>
       </footer>
-      {help === "shortcuts" ? (
-        <Dialog title="Atalhos de teclado" onClose={() => setHelp(null)}>
-          <dl className="menu-shortcuts">
-            {Object.values(menus).flat().filter((action) => action?.shortcut).map((action) => action && (
-              <div key={action.id}><dt>{action.label.replace(/…$/, "")}</dt><dd><kbd>{action.shortcut}</kbd></dd></div>
+      {settings && !newsClosed && shouldShowNews(settings.newsSeenVersion, appVersion) ? (
+        <WhatsNew version={appVersion ?? ""} onClose={(dismiss) => void closeNews(dismiss)} />
+      ) : null}
+      {folderFiles ? (
+        <Dialog title="Arquivos SQL" onClose={() => setFolderFiles(null)}>
+          <ul className="file-pick">
+            {folderFiles.map((file) => (
+              <li key={file.path}>
+                <button type="button" onClick={() => {
+                  setFolderFiles(null);
+                  void openSqlPath(file.path).catch((error: unknown) => pushToast("error", errorMessage(error)));
+                }}>{file.name}</button>
+              </li>
             ))}
-            <div><dt>Executar consulta</dt><dd><kbd>F5</kbd> ou <kbd>Ctrl+Enter</kbd></dd></div>
-          </dl>
+          </ul>
         </Dialog>
-      ) : help === "about" ? (
+      ) : null}
+      {recentOpen ? (
+        <Dialog title="Arquivos recentes" onClose={() => setRecentOpen(false)}>
+          <ul className="file-pick">
+            {readRecentSql().map((file) => (
+              <li key={file.path}>
+                <button type="button" onClick={() => {
+                  setRecentOpen(false);
+                  void openSqlPath(file.path).catch((error: unknown) => pushToast("error", errorMessage(error)));
+                }}>{file.name}</button>
+              </li>
+            ))}
+          </ul>
+        </Dialog>
+      ) : null}
+      {shortcutsOpen ? (
+        <KeybindingsDialog
+          overrides={overrides}
+          onChange={(id, shortcut) => {
+            const next = assignShortcut(overrides, id, shortcut);
+            saveOverrides(next);
+            setOverrides(next);
+          }}
+          onReset={() => { saveOverrides({}); setOverrides({}); }}
+          onClose={() => setShortcutsOpen(false)}
+        />
+      ) : null}
+      {help === "about" ? (
         <Dialog title="Sobre o GideonDB" onClose={() => setHelp(null)}>
           {appVersion ? <p>Versão {appVersion}</p> : null}
           <p>Cliente SQL desktop para PostgreSQL, Oracle, SQL Server e MySQL.</p>

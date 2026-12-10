@@ -82,13 +82,11 @@ test("SQL Server real: preserva a instrução única e pagina o SELECT no banco 
   assert.equal(second.truncated, false);
 });
 
-test("SQL Server real: sinaliza TIMEOUT e libera a sessão", options, async (t) => {
+test("SQL Server real: consulta longa não é cortada e a sessão continua", options, async (t) => {
   const registry = await connect(t, 2_000);
-  await assert.rejects(
-    execute(registry, "slow", "WAITFOR DELAY '00:00:10';"),
-    { code: "TIMEOUT" },
-  );
-  const next = await execute(registry, "after-timeout", "SELECT DB_NAME() AS database_name;");
+  const slow = await execute(registry, "slow", "WAITFOR DELAY '00:00:02';");
+  assert.equal(slow.done, true);
+  const next = await execute(registry, "after-slow", "SELECT DB_NAME() AS database_name;");
   assert.deepEqual(next.rows, [[INITIAL_DATABASE]]);
   assert.equal(next.done, true);
 });

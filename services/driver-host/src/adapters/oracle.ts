@@ -213,7 +213,7 @@ function defaultFactory(config: OracleConfig): OracleClient {
         connectString: oracleConnectString(config),
         connectTimeout: Math.max(1, Math.ceil(config.connectTimeoutMs / 1000)),
       });
-      connection.callTimeout = config.statementTimeoutMs;
+      connection.callTimeout = 0;
     },
     async query(sql, values = []) {
       if (!connection) {

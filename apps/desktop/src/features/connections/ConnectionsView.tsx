@@ -8,6 +8,7 @@ import type { QueryMenuState, WorkbenchRequest } from "../../app/menuCommands";
 import { useToast } from "../../app/toast";
 import { CatalogScope } from "../query/catalogScope";
 import { QueryWorkspace } from "../query/QueryWorkspace";
+import { WelcomeHome } from "../query/WelcomeHome";
 import { Button, Dialog } from "../../shared/ui";
 import { ConnectionForm } from "./ConnectionForm";
 import { ConnectionNode, tableQuery } from "./ConnectionNode";
@@ -37,6 +38,10 @@ export function ConnectionsView({
   workbenchRequest,
   onWorkbenchConsumed,
   onQueryMenu,
+  onOpenSqlFile,
+  onCommandPalette,
+  welcomeActions,
+  resultsShortcut,
 }: {
   settings: AppSettings;
   onStatus: (text: string) => void;
@@ -50,6 +55,8 @@ export function ConnectionsView({
     scriptName?: string | null;
     favorite?: boolean;
     database?: string | null;
+    filePath?: string | null;
+    groupId?: string | null;
     forceNewTab?: boolean;
   } | null;
   onPendingConsumed: () => void;
@@ -58,6 +65,10 @@ export function ConnectionsView({
   workbenchRequest: WorkbenchRequest | null;
   onWorkbenchConsumed: () => void;
   onQueryMenu: (state: QueryMenuState | null) => void;
+  onOpenSqlFile?: () => void;
+  onCommandPalette?: () => void;
+  welcomeActions?: { id: string; label: string; shortcut: string; run: () => void }[];
+  resultsShortcut?: string;
 }) {
   const pushToast = useToast();
   const [groups, setGroups] = useState<ConnectionGroup[]>([]);
@@ -83,7 +94,7 @@ export function ConnectionsView({
   const [catalogStatus, setCatalogStatus] = useState<Record<string, "idle" | "loading" | "ready" | "error">>({});
   const [catalogError, setCatalogError] = useState<Record<string, string>>({});
   const [draftSql, setDraftSql] = useState<{
-    connectionId: string; sql: string; token: number; database?: string | null; forceNewTab?: boolean;
+    connectionId: string; sql: string; token: number; scriptName?: string; database?: string | null; filePath?: string | null; groupId?: string | null; forceNewTab?: boolean;
   } | null>(null);
   const [serversOpen, setServersOpen] = useState(true);
   const [favoriteIds, setFavoriteIds] = useState<string[]>([]);
@@ -117,12 +128,12 @@ export function ConnectionsView({
     const [nextGroups, nextConnections, sessions, favorites] = await Promise.all([
       api.listGroups(),
       api.listConnections(),
-      api.activeSessions(),
+      api.activeSessions().catch(() => null),
       api.listFavorites(),
     ]);
     setGroups(nextGroups);
     setConnections(nextConnections);
-    applyActiveSessions(sessions);
+    if (sessions) applyActiveSessions(sessions);
     setFavoriteIds(favorites);
   }, [applyActiveSessions]);
 
@@ -182,7 +193,7 @@ export function ConnectionsView({
   }, [focusId, loading, connections, onFocusConsumed, pushToast]);
 
   useEffect(() => {
-    if (!visible || !workbenchRequest || (workbenchRequest.kind === "new-query" && loading)) return;
+    if (!visible || !workbenchRequest || ((workbenchRequest.kind === "new-query" || workbenchRequest.kind === "open-sql") && loading)) return;
     if (workbenchRequest.kind === "new-connection") {
       setMode({ type: "create", groupId: null });
     } else {
@@ -190,7 +201,14 @@ export function ConnectionsView({
       if (owner) {
         setSelectedId(owner.id);
         setMode({ type: "detail" });
-        setDraftSql({ connectionId: owner.id, sql: "", token: performance.now(), forceNewTab: seenConnection.current });
+        setDraftSql({
+          connectionId: owner.id,
+          sql: workbenchRequest.kind === "open-sql" ? workbenchRequest.sql : "",
+          scriptName: workbenchRequest.kind === "open-sql" ? workbenchRequest.name : undefined,
+          filePath: workbenchRequest.kind === "open-sql" ? workbenchRequest.path : undefined,
+          token: performance.now(),
+          forceNewTab: workbenchRequest.kind === "new-query" && seenConnection.current,
+        });
       } else {
         setMode({ type: "create", groupId: null });
         onStatus("Cadastre uma conexão para abrir uma consulta.");
@@ -245,7 +263,9 @@ export function ConnectionsView({
       const result = await api.connect({ id: connection.id, password: password ?? null });
       resetCatalog(connection.id);
       setVersions((current) => ({ ...current, [connection.id]: result.serverVersion }));
-      applyActiveSessions(await api.activeSessions());
+      const sessions = await api.activeSessions().catch(() => null);
+      if (sessions) applyActiveSessions(sessions);
+      else setActiveIds((current) => current.includes(connection.id) ? current : [...current, connection.id]);
       setPasswordTarget(null);
       setPromptPassword("");
       pushToast("success", `Conectado a ${connection.name}.`);
@@ -318,7 +338,9 @@ export function ConnectionsView({
     void run(async () => {
       await api.disconnect(connection.id);
       forgetCatalog(connection.id);
-      applyActiveSessions(await api.activeSessions());
+      const sessions = await api.activeSessions().catch(() => null);
+      if (sessions) applyActiveSessions(sessions);
+      else setActiveIds((current) => current.filter((id) => id !== connection.id));
       pushToast("info", `Sessão de ${connection.name} encerrada.`);
     }, "disconnect");
   }
@@ -598,6 +620,7 @@ export function ConnectionsView({
               pendingSql={pendingSql ?? draftSql}
               onConnect={requestConnect}
               onDisconnect={disconnect}
+              onActiveSessions={applyActiveSessions}
               onPendingConsumed={() => {
                 if (pendingSql) {
                   onPendingConsumed();
@@ -608,17 +631,17 @@ export function ConnectionsView({
               onStatus={onStatus}
               onTabDatabase={setTabDatabase}
               onMenuState={onQueryMenu}
+              onOpenSqlFile={onOpenSqlFile}
+              onCommandPalette={onCommandPalette}
+              welcomeActions={welcomeActions}
+              resultsShortcut={resultsShortcut}
               shortcutsActive={visible && mode.type === "detail"}
             />
           </div>
         ) : null}
         {!seenConnection.current && mode.type === "empty" ? (
-          <div className="empty-state">
-            <h1>GideonDB</h1>
-            <p>Cadastre uma conexão PostgreSQL, Oracle, SQL Server ou MySQL, teste e abra a sessão.</p>
-            <Button variant="primary" onClick={() => setMode({ type: "create", groupId: null })}>
-              Nova conexão
-            </Button>
+          <div className="empty-state welcome-state">
+            <WelcomeHome actions={welcomeActions ?? []} />
           </div>
         ) : null}
       </section>

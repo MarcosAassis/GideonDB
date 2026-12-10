@@ -26,6 +26,7 @@ const fixture = `
   import { createRoot } from "react-dom/client";
   import { flushSync } from "react-dom";
   import { QueryWorkspace } from "/src/features/query/QueryWorkspace.tsx";
+  import { ensureMonaco } from "/src/features/query/monaco.ts";
   import "/src/app/styles.css";
 
   const connections = ["a", "b"].map((id) => ({
@@ -37,10 +38,22 @@ const fixture = `
   const sessionCalls = [];
   const replies = new Map();
   mockIPC((command, args = {}) => {
-    if (command === "get_settings") return { theme: "dark", sidebarWidth: 300, connectTimeoutSecs: 15, statementTimeoutSecs: 30 };
+    if (command === "get_settings") return { theme: "dark", sidebarWidth: 300, connectTimeoutSecs: 15, statementTimeoutSecs: 30, newsSeenVersion: "0.1.4", mcpConnectionIds: [] };
     if (command === "list_connections") return connections;
+    if (command === "mcp_clients") return [
+      { client: "cursor", installed: true, path: "C:/Users/ana/.cursor/mcp.json" },
+      { client: "vscode", installed: false, path: "C:/Users/ana/AppData/Roaming/Code/User/mcp.json" },
+      { client: "claude", installed: false, path: "C:/Users/ana/AppData/Roaming/Claude/claude_desktop_config.json" },
+      { client: "windsurf", installed: false, path: "C:/Users/ana/.codeium/windsurf/mcp_config.json" },
+    ];
     if (command === "plugin:app|version") return "0.1.4";
-    if (["list_groups", "list_favorites", "active_sessions", "list_history", "list_scripts"].includes(command)) return [];
+    if (["list_groups", "list_favorites", "active_sessions", "list_history", "list_scripts", "list_script_groups"].includes(command)) return [];
+    if (command === "plugin:dialog|open") return "C:/outras/consultas/pedidos.sql";
+    if (command === "read_sql_file") return { name: "pedidos", sql: "SELECT arquivo", path: "C:/outras/consultas/pedidos.sql" };
+    if (command === "create_script_group") {
+      calls.push({ command, name: args.name });
+      return { id: "grupo-1", name: args.name, sortOrder: 1, createdAt: "2026-12-10T00:00:00.000Z" };
+    }
     if (command === "plugin:dialog|save") {
       fileCalls.push({ command, options: args.options });
       return "C:/fake/resultado." + args.options.filters[0].extensions[0];
@@ -104,6 +117,7 @@ const fixture = `
   const root = createRoot(document.getElementById("fixture"), {
     onUncaughtError: (error) => { window.fixtureError = error.stack ?? String(error); },
   });
+  window.queryMonaco = ensureMonaco;
   window.flushMenu = (button) => flushSync(() => button.click());
   root.render(h(Fixture));
   window.mountShell = async () => {
@@ -173,8 +187,11 @@ test("QueryWorkspace: execução e cancelamento isolados por conexão", {
         "lucide-react", "fflate", "@tauri-apps/api/core", "@tauri-apps/api/mocks", "@tauri-apps/plugin-dialog",
         "monaco-editor/editor/editor.api.js",
         "monaco-editor/editor/contrib/clipboard/browser/clipboard.js",
+        "monaco-editor/editor/contrib/comment/browser/comment.js",
         "monaco-editor/editor/contrib/find/browser/findController.js",
+        "monaco-editor/editor/contrib/multicursor/browser/multicursor.js",
         "monaco-editor/editor/contrib/suggest/browser/suggestController.js",
+        "monaco-editor/editor/contrib/wordOperations/browser/wordOperations.js",
       ],
     },
     server: { host: "127.0.0.1", port: 0, hmr: false, watch: null },
@@ -371,6 +388,96 @@ test("QueryWorkspace: execução e cancelamento isolados por conexão", {
   assert.equal(await evaluate("document.querySelector('.query-result') === null"), true);
   await evaluate("window.dispatchEvent(new KeyboardEvent('keydown', { key: 'r', ctrlKey: true, cancelable: true }))");
   await waitFor(state, ({ rows }) => rows.includes("resultado B"), "Ctrl+R não restaurou os resultados");
+
+  await open("b", "Lote B", "SELECT 501;\nSELECT 502");
+  await click("Executar");
+  const firstBatch = expectExecute((await expectCalls(6))[5], "b", "SELECT 501", "base_b");
+  await replyPage(5, firstBatch, "lote 1");
+  const secondBatch = expectExecute((await expectCalls(7))[6], "b", "SELECT 502", "base_b");
+  await replyPage(6, secondBatch, "lote 2");
+  await waitFor(
+    () => evaluate("[...document.querySelectorAll('.result-sets .result-grid')].length"),
+    (count) => count === 2,
+    "Os dois resultados não apareceram empilhados",
+  );
+  assert.deepEqual((await state()).rows, ["lote 1", "lote 2"]);
+  assert.equal(await evaluate(`(() => {
+    const grids = [...document.querySelectorAll(".result-sets .result-grid")];
+    const tops = grids.map((grid) => grid.getBoundingClientRect().top);
+    return tops.length === 2 && tops[1] > tops[0];
+  })()`), true);
+  await click("Maximizar grade");
+  await waitFor(
+    () => evaluate("[...document.querySelectorAll('.result-sets .result-grid')].length"),
+    (count) => count === 1,
+    "Maximizar não ocultou o outro resultado",
+  );
+  assert.deepEqual((await state()).rows, ["lote 1"]);
+  await click("Mostrar os outros resultados");
+  await waitFor(
+    () => evaluate("[...document.querySelectorAll('.result-sets .result-grid')].map((grid) => grid.textContent)"),
+    (grids) => grids.length === 2 && grids[0].includes("lote 1") && grids[1].includes("lote 2"),
+    "O segundo clique não devolveu os resultados empilhados",
+  );
+  await evaluate(`(() => {
+    const editor = window.queryMonaco().editor.getEditors()[0];
+    editor.setSelection({ startLineNumber: 1, startColumn: 1, endLineNumber: 1, endColumn: editor.getModel().getLineMaxColumn(1) });
+    editor.focus();
+  })()`);
+  await click("Executar");
+  const selectedOnly = expectExecute((await expectCalls(8))[7], "b", "SELECT 501", "base_b");
+  await replyPage(7, selectedOnly, "só a seleção");
+  await waitFor(state, ({ rows }) => rows.includes("só a seleção"), "A seleção não foi a única consulta executada");
+  assert.equal(await evaluate("document.querySelectorAll('.query-result-content .result-grid').length"), 1);
+  await evaluate(`(() => {
+    const editor = window.queryMonaco().editor.getEditors()[0];
+    editor.focus();
+    editor.setPosition({ lineNumber: 1, column: 8 });
+  })()`);
+  await send("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "ArrowLeft", code: "ArrowLeft", windowsVirtualKeyCode: 37, modifiers: 2 });
+  await send("Input.dispatchKeyEvent", { type: "keyUp", key: "ArrowLeft", code: "ArrowLeft", windowsVirtualKeyCode: 37, modifiers: 2 });
+  await waitFor(
+    () => evaluate("window.queryMonaco().editor.getEditors()[0].getPosition().column"),
+    (column) => column === 1,
+    "Ctrl+seta não pulou a palavra",
+  );
+  await evaluate(`(() => {
+    const editor = window.queryMonaco().editor.getEditors()[0];
+    editor.focus();
+    editor.setPosition({ lineNumber: 1, column: 1 });
+  })()`);
+  await send("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "ArrowDown", code: "ArrowDown", windowsVirtualKeyCode: 40, modifiers: 9 });
+  await send("Input.dispatchKeyEvent", { type: "keyUp", key: "ArrowDown", code: "ArrowDown", windowsVirtualKeyCode: 40, modifiers: 9 });
+  await waitFor(
+    () => evaluate("window.queryMonaco().editor.getEditors()[0].getSelections().length"),
+    (count) => count === 2,
+    "Shift+Alt+seta não marcou outro ponto de edição",
+  );
+  await evaluate(`(() => {
+    const editor = window.queryMonaco().editor.getEditors()[0];
+    editor.focus();
+    editor.setSelection(editor.getModel().getFullModelRange());
+  })()`);
+  await send("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "k", code: "KeyK", windowsVirtualKeyCode: 75, modifiers: 2 });
+  await send("Input.dispatchKeyEvent", { type: "keyUp", key: "k", code: "KeyK", windowsVirtualKeyCode: 75, modifiers: 2 });
+  await send("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "c", code: "KeyC", windowsVirtualKeyCode: 67, modifiers: 2 });
+  await send("Input.dispatchKeyEvent", { type: "keyUp", key: "c", code: "KeyC", windowsVirtualKeyCode: 67, modifiers: 2 });
+  await waitFor(
+    () => evaluate("window.queryMonaco().editor.getEditors()[0].getModel().getLineContent(1)"),
+    (line) => line.startsWith("--"),
+    "Ctrl+K+C não comentou a linha",
+  );
+  await send("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "k", code: "KeyK", windowsVirtualKeyCode: 75, modifiers: 2 });
+  await send("Input.dispatchKeyEvent", { type: "keyUp", key: "k", code: "KeyK", windowsVirtualKeyCode: 75, modifiers: 2 });
+  await send("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "u", code: "KeyU", windowsVirtualKeyCode: 85, modifiers: 2 });
+  await send("Input.dispatchKeyEvent", { type: "keyUp", key: "u", code: "KeyU", windowsVirtualKeyCode: 85, modifiers: 2 });
+  await waitFor(
+    () => evaluate("window.queryMonaco().editor.getEditors()[0].getModel().getLineContent(1)"),
+    (line) => line.startsWith("SELECT"),
+    "Ctrl+K+U não retirou o comentário",
+  );
+  await click("Consulta B");
+
   await click("Desconectar");
   assert.deepEqual((await toolbar()).controls, [["Executar", true], ["Cancelar", true], ["Conectar", false]]);
   assert.match((await state()).tab, /— desconectado$/);
@@ -401,6 +508,34 @@ test("QueryWorkspace: execução e cancelamento isolados por conexão", {
   await evaluate("document.querySelector('.activity button[aria-label=\"Conexões\"]').click()");
   const collapsed = await waitFor(shellState, ({ columns }) => columns.length === 2, "Navegação não recolheu o painel");
   assert.equal(collapsed.columns[0], "40px");
+  await evaluate("document.querySelector('.activity button[aria-label=\"Agente\"]').click()");
+  const agent = await waitFor(shellState, ({ columns }) => columns.length === 3, "O painel do agente não abriu");
+  assert.equal(agent.columns[1], "300px");
+  assert.equal(await evaluate("document.querySelector('.panel-title span').textContent"), "Agente");
+  assert.equal(await evaluate("!!document.querySelector('.workspace .query-workspace, .workspace')"), true);
+  await waitFor(
+    () => evaluate("document.querySelector('.agent-client-head .agent-badge')?.textContent"),
+    (text) => text === "Adicionado",
+    "O Cursor não mostrou que o GideonDB já está adicionado",
+  );
+  await evaluate("document.querySelector('.agent-client button').click()");
+  await waitFor(
+    () => evaluate("document.querySelector('.dialog h2')?.textContent"),
+    (title) => title === "Editar Cursor",
+    "O diálogo de edição não abriu",
+  );
+  await evaluate("[...document.querySelectorAll('.dialog button')].find((button) => button.textContent === 'Cancelar').click()");
+  await waitFor(
+    () => evaluate("document.querySelector('[role=dialog], .dialog') === null"),
+    Boolean,
+    "O diálogo de edição não fechou",
+  );
+  await evaluate("document.querySelector('.activity button[aria-label=\"Conexões\"]').click()");
+  await waitFor(
+    () => evaluate("document.querySelector('.panel-title span')?.textContent"),
+    (title) => title === "Conexões",
+    "O painel de conexões não voltou",
+  );
 
   const menuClick = (name, action) => evaluate(`(() => {
     const root = document.querySelector(".top-menu");
@@ -448,11 +583,45 @@ test("QueryWorkspace: execução e cancelamento isolados por conexão", {
   await menuClick("Ver", "Mostrar resultados");
   await waitFor(() => evaluate("!!document.querySelector('.query-result')"), Boolean, "Ver não reabriu os resultados");
   await evaluate("window.dispatchEvent(new KeyboardEvent('keydown', { key: 's', ctrlKey: true, cancelable: true }))");
-  await waitFor(() => evaluate("!!document.querySelector('[role=dialog][aria-label=\"Salvar script\"]')"), Boolean, "Ctrl+S não abriu o diálogo de script");
+  await waitFor(() => evaluate("document.querySelector('[role=dialog][aria-label=\"Salvar script\"]')?.textContent ?? ''"), (text) => text.includes("Escolher pasta") && text.includes("Novo grupo"), "Ctrl+S não abriu o diálogo de script com pasta e grupo");
   await evaluate("window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))");
+  await menuClick("Arquivo", "Abrir arquivo SQL…");
+  await waitFor(editorText, (text) => text.includes("SELECT arquivo"), "O arquivo SQL de outra pasta não abriu no editor");
+  assert.match(await evaluate("document.querySelector('.query-tabs [aria-selected=true]')?.textContent ?? ''"), /pedidos/);
   await menuClick("Ajuda", "Sobre o GideonDB");
   await waitFor(() => evaluate("document.querySelector('[role=dialog][aria-label=\"Sobre o GideonDB\"]')?.textContent"), (text) => text?.includes("Versão 0.1.4"), "Sobre não exibiu a versão corrente");
   await evaluate("window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))");
+  await evaluate(`(() => {
+    const editor = document.querySelector(".sql-editor");
+    const rect = editor.getBoundingClientRect();
+    editor.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: rect.left + 24, clientY: rect.top + 24, button: 2 }));
+  })()`);
+  await waitFor(
+    () => evaluate("document.querySelector('.workspace-menu')?.textContent ?? ''"),
+    (text) => text.includes("Recortar") && text.includes("Paleta de comandos") && !text.includes("Inspecionar"),
+    "O clique direito na consulta abriu o menu do navegador",
+  );
+  await evaluate("window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))");
+  await waitFor(() => evaluate("!document.querySelector('.workspace-menu')"), Boolean, "Escape não fechou o menu da consulta");
+  await evaluate("document.querySelector('.activity button[aria-label=\"Favoritos\"]').click()");
+  await waitFor(() => evaluate("document.querySelector('.history-view h1')?.textContent"), (text) => text === "Favoritos", "A tela de favoritos não abriu");
+  await evaluate("[...document.querySelectorAll('button')].find((button) => button.textContent.trim() === 'Novo grupo').click()");
+  await waitFor(() => evaluate("document.querySelector('[role=dialog][aria-label=\"Novo grupo\"] input') === document.activeElement"), Boolean, "O nome do grupo não ficou em foco");
+  await evaluate(`new Promise((resolve) => {
+    const input = document.querySelector('[role=dialog][aria-label="Novo grupo"] input');
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
+    setter.call(input, "Corpore");
+    input.dispatchEvent(new InputEvent("input", { bubbles: true }));
+    setTimeout(() => {
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", bubbles: true, cancelable: true }));
+      resolve(input.value);
+    }, 0);
+  })`);
+  await waitFor(
+    () => evaluate("window.queryFixture.calls.some((call) => call.command === 'create_script_group' && call.name === 'Corpore') && !document.querySelector('[role=dialog][aria-label=\"Novo grupo\"]')"),
+    Boolean,
+    "Enter não criou o grupo",
+  );
 
   await evaluate("window.dispatchEvent(new KeyboardEvent('keydown', { key: 'p', ctrlKey: true, shiftKey: true, cancelable: true }))");
   await waitFor(() => evaluate("document.activeElement?.getAttribute('role')"), (role) => role === "combobox", "Ctrl+Shift+P não focou a paleta");
@@ -463,4 +632,25 @@ test("QueryWorkspace: execução e cancelamento isolados por conexão", {
     (items) => items.length === 1 && items[0].includes("Histórico de consultas"), "A paleta não encontrou a ação sem acento");
   await evaluate("document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))");
   await waitFor(() => evaluate("document.querySelector('.history-view h1')?.textContent === 'Histórico' && !document.querySelector('.top-palette')"), Boolean, "A paleta não abriu o histórico");
+  await evaluate("document.querySelector('.activity button[aria-label=\"Conexões\"]').click()");
+  await waitFor(queryCount, (count) => count >= 1, "As consultas não voltaram com a tela de conexões");
+  for (let guard = 0; guard < 6 && await queryCount() > 0; guard += 1) {
+    const before = await queryCount();
+    await evaluate("document.querySelector('.tab-close')?.click()");
+    await waitFor(queryCount, (count) => count === before - 1, "Não foi possível fechar todas as consultas");
+  }
+  assert.equal(await queryCount(), 0, "Ainda restou uma consulta aberta");
+  await evaluate(`(() => {
+    const blank = document.querySelector(".query-blank");
+    const rect = blank.getBoundingClientRect();
+    blank.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: rect.left + 30, clientY: rect.top + 40, button: 2 }));
+  })()`);
+  await waitFor(
+    () => evaluate("document.querySelector('.workspace-menu')?.textContent ?? ''"),
+    (text) => text.includes("Nova consulta") && text.includes("Novo arquivo de texto") && text.includes("Abrir arquivo SQL") && !text.includes("Inspecionar"),
+    "A área sem consultas não abriu o menu esperado",
+  );
+  assert.match(await evaluate("document.querySelector('.query-welcome')?.textContent ?? ''"), /Mostrar todos os comandos/);
+  assert.match(await evaluate("document.querySelector('.query-welcome')?.textContent ?? ''"), /Abrir a pasta/);
+  assert.match(await evaluate("document.querySelector('.query-welcome')?.textContent ?? ''"), /Não Associado/);
 });

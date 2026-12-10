@@ -263,7 +263,7 @@ test("cópia acessível e filtro na grade virtualizada, sem backend", {
     await evaluate("filterSelectVisible(false); filterToggleLabel('NULL'); filterApply()");
     assert.deepEqual(await evaluate("rowNumbers()"), [2]);
     await evaluate("openColumnFilter(1)");
-    await evaluate("filterOnlySearch('alvo')");
+    await evaluate("filterSearch('alvo')");
     assert.equal(await evaluate("filterPanel().querySelector('[aria-live=polite]').textContent"), "2 selecionado(s)");
     await evaluate("filterApply()");
     assert.deepEqual(await evaluate("rowNumbers()"), [42, 913]);

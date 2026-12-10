@@ -1,6 +1,8 @@
 export type SqlEditCommand = "undo" | "redo" | "cut" | "copy" | "paste" | "select-all" | "find" | "replace";
 export type QueryMenuCommand = SqlEditCommand | "save-script" | "close-query" | "toggle-results" | "export-result";
-export type WorkbenchRequest = { kind: "new-query" | "new-connection" };
+export type WorkbenchRequest =
+  | { kind: "new-query" | "new-connection" }
+  | { kind: "open-sql"; sql: string; name: string; path: string };
 
 export interface QueryMenuState {
   canSave: boolean;

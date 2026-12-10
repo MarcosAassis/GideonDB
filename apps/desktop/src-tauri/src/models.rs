@@ -172,6 +172,8 @@ pub struct AppSettings {
     pub connect_timeout_secs: u32,
     pub statement_timeout_secs: u32,
     pub sidebar_width: u32,
+    pub news_seen_version: Option<String>,
+    pub mcp_connection_ids: Vec<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -185,6 +187,10 @@ pub struct UpdateSettingsRequest {
     pub statement_timeout_secs: Option<u32>,
     #[serde(default)]
     pub sidebar_width: Option<u32>,
+    #[serde(default)]
+    pub news_seen_version: Option<String>,
+    #[serde(default)]
+    pub mcp_connection_ids: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -304,8 +310,19 @@ pub struct ScriptEntry {
     pub database: Option<String>,
     pub sql: String,
     pub favorite: bool,
+    pub file_path: Option<String>,
+    pub group_id: Option<String>,
     pub created_at: String,
     pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScriptGroup {
+    pub id: String,
+    pub name: String,
+    pub sort_order: i64,
+    pub created_at: String,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -317,6 +334,10 @@ pub struct SaveScriptRequest {
     pub connection_id: Option<String>,
     pub database: Option<String>,
     pub sql: String,
+    #[serde(default)]
+    pub file_path: Option<String>,
+    #[serde(default)]
+    pub group_id: Option<String>,
     #[serde(default)]
     pub favorite_on_save: bool,
 }

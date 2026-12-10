@@ -295,7 +295,11 @@ export function ConnectionForm({ title, initial, groups, onCancel, onSaved }: Co
             onChange={(event) => update("connectTimeoutSecs", Number(event.target.value))}
           />
         </Field>
-        <Field label="Timeout de comando (s)" error={errors.statementTimeoutSecs}>
+        <Field
+          label="Timeout de comando (s)"
+          hint="Não cancela a consulta. Ela segue até terminar, até você cancelar ou até a conexão cair."
+          error={errors.statementTimeoutSecs}
+        >
           <input
             id="statementTimeoutSecs"
             type="number"

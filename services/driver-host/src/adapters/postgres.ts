@@ -7,6 +7,8 @@ import { DriverError, type SessionAdapter, type TestResult } from "./types.js";
 
 export const READ_ONLY_SQL = "SET default_transaction_read_only = on";
 export const VERSION_SQL = "SELECT current_setting('server_version') AS version";
+/** A consulta pesada segue até o fim. Só o cancelamento ou a queda da conexão a interrompem. */
+export const DISABLE_STATEMENT_TIMEOUT_SQL = "SET statement_timeout = 0";
 export const TABLE_COLUMNS_SQL = `
 SELECT column_name FROM information_schema.columns
 WHERE table_schema = $1 AND table_name = $2
@@ -25,6 +27,7 @@ export interface QueryClient {
   query(sql: string, values?: string[]): Promise<QueryResult>;
   cancel(pid: number | null): Promise<void>;
   end(): Promise<void>;
+  watchConnection?(onLost: () => void): void;
 }
 
 export type PgFactory = (config: PostgresConfig) => QueryClient;
@@ -39,20 +42,32 @@ function sslOption(mode: PostgresConfig["sslMode"]): false | { rejectUnauthorize
   return { rejectUnauthorized: true };
 }
 
-function defaultFactory(config: PostgresConfig): QueryClient {
-  const client = new pg.Client({
+export function postgresClientConfig(config: PostgresConfig) {
+  return {
     host: config.host,
     port: config.port,
     database: config.database,
     user: config.username,
     password: config.password,
     connectionTimeoutMillis: config.connectTimeoutMs,
-    statement_timeout: config.statementTimeoutMs,
+    statement_timeout: 0,
     ssl: sslOption(config.sslMode),
     application_name: "GideonDB",
     keepAlive: true,
+  };
+}
+
+function defaultFactory(config: PostgresConfig): QueryClient {
+  const client = new pg.Client(postgresClientConfig(config));
+  // Sem ouvinte, um erro no socket derruba o processo e fecha todas as sessões.
+  let onLost = () => {};
+  client.on("error", () => {
+    onLost();
   });
   return {
+    watchConnection(listener) {
+      onLost = listener;
+    },
     connect: async () => {
       await client.connect();
     },
@@ -115,6 +130,9 @@ function translatePgError(error: unknown, password: string, fallback = "Falha ao
   if (code === "25006") {
     return new DriverError("INVALID_CONFIG", "A sessão está somente leitura.");
   }
+  if (connectionLost(error)) {
+    return new DriverError("UNREACHABLE", "A conexão caiu. Conecte novamente.");
+  }
   if (code === "57014") {
     if (/user request/i.test(message)) {
       return new DriverError("CANCELLED", "Consulta cancelada.");
@@ -136,9 +154,17 @@ function translatePgError(error: unknown, password: string, fallback = "Falha ao
   return new DriverError("DRIVER", `${fallback} ${message}`.trim().slice(0, 400));
 }
 
+function connectionLost(error: unknown): boolean {
+  const code = typeof error === "object" && error && "code" in error ? String(error.code) : "";
+  const message = error instanceof Error ? error.message : "";
+  return ["ECONNRESET", "EPIPE", "ENOTCONN", "ECONNABORTED", "08000", "08003", "08006", "57P01", "57P02", "57P03"].includes(code)
+    || /connection terminated|server closed the connection|Connection ended/i.test(message);
+}
+
 async function openSession(client: QueryClient, config: PostgresConfig): Promise<TestResult> {
   const started = Date.now();
   await client.connect();
+  await client.query(DISABLE_STATEMENT_TIMEOUT_SQL);
   if (config.readOnly) {
     await client.query(READ_ONLY_SQL);
   }
@@ -336,6 +362,14 @@ export function createPostgresAdapter(factory: PgFactory = defaultFactory): Sess
     return session;
   }
 
+  function forgetIfLost(connectionId: string, session: Session, error: unknown) {
+    if (!connectionLost(error) || sessions.get(connectionId) !== session) {
+      return;
+    }
+    sessions.delete(connectionId);
+    void closeQuietly(session.client);
+  }
+
   return {
     engine: "postgres",
     async testConnection(config) {
@@ -357,6 +391,13 @@ export function createPostgresAdapter(factory: PgFactory = defaultFactory): Sess
         await closeQuietly(previous.client);
       }
       const client = factory(parsed);
+      client.watchConnection?.(() => {
+        const current = sessions.get(connectionId);
+        if (current?.client === client) {
+          sessions.delete(connectionId);
+          void closeQuietly(client);
+        }
+      });
       try {
         const result = await openSession(client, parsed);
         sessions.set(connectionId, {
@@ -404,6 +445,7 @@ export function createPostgresAdapter(factory: PgFactory = defaultFactory): Sess
       const started = Date.now();
       session.busy = true;
       try {
+        await session.client.query(DISABLE_STATEMENT_TIMEOUT_SQL);
         if (session.backendPid === null) {
           const pidResult = await session.client.query("SELECT pg_backend_pid() AS pid");
           const pid = Number(pidResult.rows[0]?.pid ?? 0);
@@ -444,6 +486,7 @@ export function createPostgresAdapter(factory: PgFactory = defaultFactory): Sess
         active.done = true;
         return pageOf(active, 0, Date.now() - started);
       } catch (error) {
+        forgetIfLost(connectionId, session, error);
         if (error instanceof DriverError) {
           throw error;
         }
@@ -480,6 +523,7 @@ export function createPostgresAdapter(factory: PgFactory = defaultFactory): Sess
           session.active = null;
           throw new DriverError("CANCELLED", "Consulta cancelada.");
         }
+        forgetIfLost(connectionId, session, error);
         if (error instanceof DriverError) {
           throw error;
         }
@@ -511,6 +555,7 @@ export function createPostgresAdapter(factory: PgFactory = defaultFactory): Sess
         const result = await session.client.query(CATALOG_SQL);
         return groupCatalog(result.rows);
       } catch (error) {
+        forgetIfLost(connectionId, session, error);
         if (error instanceof DriverError) {
           throw error;
         }
@@ -529,6 +574,7 @@ export function createPostgresAdapter(factory: PgFactory = defaultFactory): Sess
         const { rows } = await session.client.query(TABLE_COLUMNS_SQL, [schema, table]);
         return rows.flatMap(({ column_name }) => typeof column_name === "string" ? [column_name] : []);
       } catch (error) {
+        forgetIfLost(connectionId, session, error);
         throw translatePgError(error, session.password, "Falha ao ler as colunas.");
       } finally {
         session.busy = false;

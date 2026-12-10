@@ -99,7 +99,7 @@ test("PostgreSQL de teste usa o cliente injetado e encerra a sessão", async () 
   assert.equal(response.ok, true);
   assert.equal(response.result.serverVersion, "16.4");
   assert.equal(typeof response.result.latencyMs, "number");
-  assert.deepEqual(client.calls, ["connect", READ_ONLY_SQL, VERSION_SQL, "end"]);
+  assert.deepEqual(client.calls, ["connect", "SET statement_timeout = 0", READ_ONLY_SQL, VERSION_SQL, "end"]);
   assert.equal(JSON.stringify(response).includes(PASSWORD), false);
 });
 

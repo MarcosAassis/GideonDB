@@ -1,12 +1,16 @@
-import type { Catalog, Connection, QueryPage } from "@gideondb/contracts";
+import type { Catalog, Connection, QueryPage, ScriptGroup } from "@gideondb/contracts";
 import { Database, Download, PanelBottom, Play, Plug, Plus, RefreshCw, Save, Square, Star, Unplug, X } from "lucide-react";
-import { useEffect, useId, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from "react";
+import { createPortal } from "react-dom";
 import { api, errorMessage } from "../../app/api";
 import type { QueryMenuCommand, QueryMenuState } from "../../app/menuCommands";
+import { formatCombo } from "../../app/keybindings";
+import { WelcomeHome } from "./WelcomeHome";
 import { Banner, Button, Dialog, Field } from "../../shared/ui";
-import { save } from "@tauri-apps/plugin-dialog";
+import { open, save } from "@tauri-apps/plugin-dialog";
 import { bytesToBase64, exportFileName, RESULT_FORMATS, resultToCsv, resultToJson, resultToMarkdown, resultToXlsx, resultToXml, type ResultData, type ResultFormat } from "./exportResult";
 import { destructiveKeyword } from "./guard";
+import { splitStatements } from "./statements";
 import { ResultGrid } from "./ResultGrid";
 import { SqlEditor, type SqlEditorHandle } from "./SqlEditor";
 import type { CatalogScope } from "./catalogScope";
@@ -19,11 +23,16 @@ interface QueryTab {
   engine: Connection["engine"];
   database: string | null;
   page: QueryPage | null;
+  pages: QueryPage[];
+  maximizedQueryId: string | null;
   error: string | null;
   running: boolean;
   scriptId: string | null;
   scriptName: string | null;
   favorite: boolean;
+  filePath: string | null;
+  groupId: string | null;
+  plain: boolean;
 }
 
 interface PendingSql {
@@ -34,6 +43,8 @@ interface PendingSql {
   scriptName?: string | null;
   favorite?: boolean;
   database?: string | null;
+  filePath?: string | null;
+  groupId?: string | null;
   forceNewTab?: boolean;
 }
 
@@ -61,6 +72,35 @@ function sqlServerDatabaseGroups(catalog: Catalog | null, selected: string | nul
 }
 
 const PAGE_SIZE = 1000;
+
+function visiblePage(pages: QueryPage[]): QueryPage | null {
+  for (let index = pages.length - 1; index >= 0; index -= 1) {
+    if (pages[index].columns.length > 0) return pages[index];
+  }
+  return pages[pages.length - 1] ?? null;
+}
+
+function describeRun(pages: QueryPage[], loading: boolean): string {
+  const visible = visiblePage(pages);
+  if (!visible) return "Executando…";
+  const count = visible.rows.length.toLocaleString("pt-BR");
+  const sets = pages.filter((item) => item.columns.length > 0).length;
+  const prefix = sets > 1 ? `${sets} resultados · ` : "";
+  if (loading || !visible.done) return `${prefix}${count} linhas carregadas…`;
+  return `${prefix}${visible.command} · ${count} linhas · ${visible.durationMs} ms`;
+}
+
+function stackedSetHeight(rows: number): number {
+  const visibleRows = Math.min(Math.max(rows, 1), 12);
+  return 24 + visibleRows * 23 + 16;
+}
+
+function formatMessage(page: QueryPage): string {
+  const count = page.done ? page.rowCount ?? page.fetched : page.fetched;
+  const noun = count === 1 ? "linha" : "linhas";
+  const progress = page.done ? "" : count === 1 ? " carregada" : " carregadas";
+  return `${page.command} · ${page.durationMs} ms · ${count.toLocaleString("pt-BR")} ${noun}${progress}`;
+}
 const EDITOR_MIN = 120;
 const EDITOR_KEY = "gideondb-editor-height";
 const RESULT_VIEWS = [{ id: "results", label: "Resultados" }, { id: "messages", label: "Mensagens" }] as const;
@@ -77,21 +117,27 @@ function blankTab(
   source?: PendingSql,
   catalog?: Catalog,
   id: string = crypto.randomUUID(),
+  plain = false,
 ): QueryTab {
   const savedDatabase = connection.engine === "sqlserver" ? source?.database : null;
   return {
     id,
-    title: source?.scriptName || `Consulta ${index}`,
+    title: source?.scriptName || (plain ? `Texto ${index}` : `Consulta ${index}`),
     sql: source?.sql ?? "",
     connectionId: connection.id,
     engine: connection.engine,
     database: savedDatabase || contextDatabase(connection, null) || contextDatabase(connection, catalog),
     page: null,
+    pages: [],
+    maximizedQueryId: null,
     error: null,
     running: false,
     scriptId: source?.scriptId ?? null,
     scriptName: source?.scriptName ?? null,
     favorite: source?.favorite === true,
+    filePath: source?.filePath ?? null,
+    groupId: source?.groupId ?? null,
+    plain,
   };
 }
 
@@ -108,10 +154,15 @@ export function QueryWorkspace({
   pendingSql,
   onConnect,
   onDisconnect,
+  onActiveSessions,
   onPendingConsumed,
   onStatus,
   onTabDatabase,
   onMenuState,
+  onOpenSqlFile,
+  onCommandPalette,
+  welcomeActions,
+  resultsShortcut = "Ctrl+R",
   shortcutsActive,
 }: {
   connections: Connection[];
@@ -126,10 +177,15 @@ export function QueryWorkspace({
   pendingSql: PendingSql | null;
   onConnect: (connection: Connection) => void;
   onDisconnect: (connection: Connection) => void;
+  onActiveSessions?: (ids: string[]) => void;
   onPendingConsumed: () => void;
   onStatus: (text: string) => void;
   onTabDatabase: (context: { connectionId: string; database: string } | null) => void;
   onMenuState?: (menu: QueryMenuState | null) => void;
+  onOpenSqlFile?: () => void;
+  onCommandPalette?: () => void;
+  welcomeActions?: { id: string; label: string; shortcut: string; run: () => void }[];
+  resultsShortcut?: string;
   shortcutsActive: boolean;
 }) {
   const [tabs, setTabs] = useState<QueryTab[]>(() => {
@@ -141,6 +197,10 @@ export function QueryWorkspace({
   const openedPendingSql = useRef<PendingSql | null>(null);
   const [confirmSql, setConfirmSql] = useState<{ tabId: string; sql: string; connectionId: string; database: string | null; keyword: string } | null>(null);
   const [saveOpen, setSaveOpen] = useState(false);
+  const [saveFolder, setSaveFolder] = useState("");
+  const [saveGroupId, setSaveGroupId] = useState("");
+  const [newGroupName, setNewGroupName] = useState("");
+  const [scriptGroups, setScriptGroups] = useState<ScriptGroup[]>([]);
   const [saveName, setSaveName] = useState("");
   const [saveError, setSaveError] = useState<string | null>(null);
   const [favoriteOnSave, setFavoriteOnSave] = useState(false);
@@ -154,6 +214,8 @@ export function QueryWorkspace({
   const [dragging, setDragging] = useState(false);
   const workspaceRef = useRef<HTMLElement>(null);
   const editorRef = useRef<SqlEditorHandle>(null);
+  const workspaceMenuRef = useRef<HTMLDivElement>(null);
+  const [workspaceMenu, setWorkspaceMenu] = useState<{ kind: "editor" | "blank"; x: number; y: number } | null>(null);
   const commandRef = useRef<(command: QueryMenuCommand) => void>(() => undefined);
   const editorHeightRef = useRef(editorHeight);
   editorHeightRef.current = editorHeight;
@@ -181,10 +243,20 @@ export function QueryWorkspace({
   }, [tabs]);
 
   useEffect(() => {
+    if (!onActiveSessions || !activeId) return;
+    let cancelled = false;
+    void api.activeSessions().then((sessions) => {
+      if (!cancelled) onActiveSessions(sessions);
+    }).catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [activeId, onActiveSessions]);
+
+  useEffect(() => {
     function onKey(event: KeyboardEvent) {
-      const run = event.key === "F5";
-      const toggle = (event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "r";
-      if (!run && !toggle) {
+      const toggle = !resultsShortcut.includes(" ") && formatCombo(event) === resultsShortcut;
+      if (event.key !== "F5" && !toggle) {
         return;
       }
       event.preventDefault();
@@ -194,15 +266,12 @@ export function QueryWorkspace({
           document.querySelector(".top-menu-popup, .top-palette, [aria-modal=true]")) {
         return;
       }
-      if (run) {
-        shortcut.run();
-        return;
-      }
-      setResultsOpen((open) => !open);
+      if (event.key === "F5") shortcut.run();
+      else setResultsOpen((open) => !open);
     }
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, []);
+  }, [resultsShortcut]);
 
   useEffect(() => {
     if (!pendingSql || openedPendingSql.current === pendingSql) {
@@ -253,6 +322,12 @@ export function QueryWorkspace({
     });
   }, [catalogs, connections]);
 
+  function syncSessions(message?: string) {
+    if (!onActiveSessions) return;
+    if (message && !/conexão caiu|abra a sessão|host de drivers encerrou/i.test(message)) return;
+    void api.activeSessions().then(onActiveSessions).catch(() => undefined);
+  }
+
   function patch(id: string, update: Partial<QueryTab>) {
     setTabs((current) => current.map((tab) => (tab.id === id ? { ...tab, ...update } : tab)));
   }
@@ -261,25 +336,79 @@ export function QueryWorkspace({
     if (!active || !tabConnected || active.running || pending !== null) {
       return;
     }
-    const keyword = destructiveKeyword(active.sql, active.engine);
-    if (keyword) {
+    const sql = editorRef.current ? editorRef.current.textToRun() : active.sql;
+    const statements = splitStatements(sql, active.engine);
+    if (statements.length === 0) {
+      patch(active.id, { error: "Escreva uma instrução SQL.", page: null, pages: [], maximizedQueryId: null });
+      onStatus("Escreva uma instrução SQL.");
+      return;
+    }
+    const keywords = [...new Set(statements.flatMap((statement) => {
+      const keyword = destructiveKeyword(statement, active.engine);
+      return keyword ? [keyword] : [];
+    }))];
+    if (keywords.length > 0) {
       setConfirmSql({
         tabId: active.id,
-        sql: active.sql,
+        sql,
         connectionId: active.connectionId,
         database: active.engine === "sqlserver" ? active.database : null,
-        keyword,
+        keyword: keywords.join(", "),
       });
       return;
     }
-    void runSql(active.id, active.sql, active.connectionId, active.engine === "sqlserver" ? active.database : null);
+    void runSql(active.id, sql, active.connectionId, active.engine === "sqlserver" ? active.database : null);
   }
 
   shortcutRef.current = {
     active: shortcutsActive,
-    blocked: confirmSql !== null || saveOpen || exportOpen,
+    blocked: confirmSql !== null || saveOpen || exportOpen || workspaceMenu !== null,
     run: askRun,
   };
+
+  useEffect(() => {
+    if (!workspaceMenu) return;
+    function close(event: PointerEvent) {
+      if (workspaceMenuRef.current?.contains(event.target as Node)) return;
+      setWorkspaceMenu(null);
+    }
+    function onKey(event: KeyboardEvent) {
+      if (event.key === "Escape") setWorkspaceMenu(null);
+    }
+    window.addEventListener("pointerdown", close);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("pointerdown", close);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [workspaceMenu]);
+
+  function openWorkspaceMenu(kind: "editor" | "blank", event: ReactMouseEvent) {
+    const target = event.target as HTMLElement;
+    if (target.closest(".result-grid, .result-column-filter, input, textarea, select")) return;
+    event.preventDefault();
+    if (target.closest("button, a")) return;
+    const width = 280;
+    const height = kind === "editor" ? 220 : 140;
+    setWorkspaceMenu({
+      kind,
+      x: Math.max(4, Math.min(event.clientX, window.innerWidth - width - 4)),
+      y: Math.max(4, Math.min(event.clientY, window.innerHeight - height - 4)),
+    });
+  }
+
+  function runEditorAction(action: "cut" | "copy" | "paste" | "occurrences" | "palette") {
+    setWorkspaceMenu(null);
+    if (action === "palette") {
+      onCommandPalette?.();
+      return;
+    }
+    if (action === "occurrences") {
+      editorRef.current?.trigger("editor.action.changeAll");
+      return;
+    }
+    editorRef.current?.run(action);
+  }
 
   function limitEditorHeight(height: number): number {
     const host = workspaceRef.current;
@@ -327,40 +456,56 @@ export function QueryWorkspace({
       }
       return;
     }
-    const queryId = crypto.randomUUID();
-    const run: { queryId: string; tabId: string; cancellation?: Promise<void> } = { queryId, tabId };
+    const engine = tabs.find((tab) => tab.id === tabId)?.engine;
+    const statements = splitStatements(sql, engine);
+    if (statements.length === 0) {
+      patch(tabId, { error: "Escreva uma instrução SQL.", page: null, pages: [], maximizedQueryId: null });
+      onStatus("Escreva uma instrução SQL.");
+      return;
+    }
+    const run: { queryId: string; tabId: string; cancellation?: Promise<void> } = { queryId: "", tabId };
     runs.current.set(connectionId, run);
-    patch(tabId, { running: true, error: null, page: null });
+    patch(tabId, { running: true, error: null, page: null, pages: [], maximizedQueryId: null });
     onStatus("Executando…");
+    const collected: QueryPage[] = [];
+    let step = 0;
     try {
-      let page = await api.executeSql({
-        connectionId,
-        queryId,
-        sql,
-        pageSize: PAGE_SIZE,
-        database,
-      });
-      page = { ...page, offset: 0 };
-      while (!run.cancellation) {
-        const count = page.rows.length.toLocaleString("pt-BR");
-        patch(tabId, { page, error: null });
-        onStatus(page.done ? `${page.command} · ${count} linhas · ${page.durationMs} ms` : `${count} linhas carregadas…`);
-        if (page.done) {
-          break;
+      for (const statement of statements) {
+        if (run.cancellation) break;
+        step += 1;
+        const queryId = crypto.randomUUID();
+        run.queryId = queryId;
+        let page = await api.executeSql({
+          connectionId,
+          queryId,
+          sql: statement,
+          pageSize: PAGE_SIZE,
+          database,
+        });
+        page = { ...page, offset: 0 };
+        while (!run.cancellation) {
+          const list = [...collected, page];
+          patch(tabId, { pages: list, page: visiblePage(list), error: null });
+          onStatus(describeRun(list, !page.done));
+          if (page.done) break;
+          const next = await api.fetchPage({ connectionId, queryId, offset: page.fetched });
+          page = {
+            ...next,
+            columns: page.columns.length > 0 ? page.columns : next.columns,
+            rows: page.rows.concat(next.rows),
+            offset: 0,
+          };
         }
-        const next = await api.fetchPage({ connectionId, queryId, offset: page.fetched });
-        page = {
-          ...next,
-          columns: page.columns.length > 0 ? page.columns : next.columns,
-          rows: page.rows.concat(next.rows),
-          offset: 0,
-        };
+        if (run.cancellation) break;
+        collected.push(page);
       }
     } catch (error) {
       if (!run.cancellation) {
-        const message = errorMessage(error);
+        const detail = errorMessage(error);
+        const message = statements.length > 1 ? `Instrução ${step}: ${detail}` : detail;
         patch(tabId, { error: message });
         onStatus(message);
+        syncSessions(message);
       }
     } finally {
       try {
@@ -372,6 +517,7 @@ export function QueryWorkspace({
         const message = errorMessage(error);
         patch(tabId, { error: message });
         onStatus(message);
+        syncSessions(message);
       } finally {
         runs.current.delete(connectionId);
         patch(tabId, { running: false });
@@ -379,7 +525,7 @@ export function QueryWorkspace({
     }
   }
 
-  async function persistScript(tab: QueryTab, name: string, markFavorite: boolean) {
+  async function persistScript(tab: QueryTab, name: string, markFavorite: boolean, filePath = tab.filePath, groupId = tab.groupId) {
     const saved = await api.saveScript({
       id: tab.scriptId,
       name,
@@ -387,10 +533,39 @@ export function QueryWorkspace({
       connectionId: tab.connectionId,
       database: tab.engine === "sqlserver" ? tab.database : null,
       sql: tab.sql,
+      filePath,
+      groupId,
       favoriteOnSave: markFavorite,
     });
-    patch(tab.id, { scriptId: saved.id, scriptName: saved.name, title: saved.name, favorite: saved.favorite });
+    patch(tab.id, {
+      scriptId: saved.id,
+      scriptName: saved.name,
+      title: saved.name,
+      favorite: saved.favorite,
+      filePath: saved.filePath,
+      groupId: saved.groupId,
+    });
     return saved;
+  }
+
+  function folderOf(path: string | null): string {
+    if (!path) return "";
+    const index = Math.max(path.lastIndexOf("\\"), path.lastIndexOf("/"));
+    if (index <= 0) return "";
+    const folder = path.slice(0, index);
+    return /^[A-Za-z]:$/.test(folder) ? path.slice(0, index + 1) : folder;
+  }
+
+  function beginSave(favorite: boolean) {
+    if (!active) return;
+    setSaveName(active.scriptName || active.title || "Consulta");
+    setSaveFolder(folderOf(active.filePath));
+    setSaveGroupId(active.groupId ?? "");
+    setNewGroupName("");
+    setSaveError(null);
+    setFavoriteOnSave(favorite);
+    setSaveOpen(true);
+    void api.listScriptGroups().then(setScriptGroups).catch((error: unknown) => setSaveError(errorMessage(error)));
   }
 
   async function saveScript() {
@@ -408,10 +583,20 @@ export function QueryWorkspace({
     }
     setSavingScript(true);
     try {
-      const saved = await persistScript(active, name, favoriteOnSave);
+      let groupId = saveGroupId || null;
+      const createdName = newGroupName.trim();
+      if (createdName) {
+        const group = await api.createScriptGroup(createdName);
+        groupId = group.id;
+      }
+      let filePath = active.filePath;
+      if (saveFolder.trim()) {
+        filePath = await api.writeSqlFile(saveFolder.trim(), name, active.sql);
+      }
+      const saved = await persistScript(active, name, favoriteOnSave || groupId !== null, filePath, groupId);
       setFavoriteOnSave(false);
       setSaveOpen(false);
-      onStatus(favoriteOnSave ? `Consulta ${saved.name} favoritada.` : `Script ${saved.name} salvo.`);
+      onStatus(filePath ? `Consulta ${saved.name} salva em ${filePath}.` : favoriteOnSave || saved.favorite ? `Consulta ${saved.name} favoritada.` : `Script ${saved.name} salvo.`);
     } catch (error) {
       setSaveError(errorMessage(error));
     } finally {
@@ -423,11 +608,20 @@ export function QueryWorkspace({
     if (!active || active.sql.trim() === "" || active.running || savingScript) {
       return;
     }
+    if (!active.scriptId && active.filePath) {
+      setSavingScript(true);
+      try {
+        const saved = await persistScript(active, active.scriptName || active.title || "Consulta", true);
+        onStatus(`Consulta ${saved.name} favoritada.`);
+      } catch (error) {
+        onStatus(errorMessage(error));
+      } finally {
+        setSavingScript(false);
+      }
+      return;
+    }
     if (!active.scriptId) {
-      setSaveName(active.scriptName || active.title || "Consulta");
-      setSaveError(null);
-      setFavoriteOnSave(true);
-      setSaveOpen(true);
+      beginSave(true);
       return;
     }
     setSavingScript(true);
@@ -497,14 +691,16 @@ export function QueryWorkspace({
     }
   }
 
-  function addTab() {
+  function addTab(plain = false) {
     const owner =
       connections.find((item) => item.id === selectedId) ??
-      connections.find((item) => item.id === active?.connectionId);
+      connections.find((item) => item.id === active?.connectionId) ??
+      connections[0];
     if (!owner) {
+      onStatus("Cadastre uma conexão para abrir uma consulta.");
       return;
     }
-    const tab = blankTab(tabs.length + 1, owner);
+    const tab = blankTab(tabs.length + 1, owner, undefined, catalogs[owner.id], crypto.randomUUID(), plain);
     setTabs((current) => [...current, tab]);
     setActiveId(tab.id);
   }
@@ -522,6 +718,8 @@ export function QueryWorkspace({
       engine: connection.engine,
       database: contextDatabase(connection, catalogs[connection.id]),
       page: null,
+      pages: [],
+      maximizedQueryId: null,
       error: null,
     });
   }
@@ -530,18 +728,15 @@ export function QueryWorkspace({
     if (!active || active.running || active.engine !== "sqlserver" || database === active.database) {
       return;
     }
-    patch(active.id, { database, page: null, error: null });
+    patch(active.id, { database, page: null, pages: [], maximizedQueryId: null, error: null });
   }
 
   function closeTab(id: string) {
     const closing = tabs.find((tab) => tab.id === id);
-    if (tabs.length <= 1 || closing?.running) {
+    if (closing?.running) {
       return;
     }
     setTabs((current) => {
-      if (current.length === 1) {
-        return current;
-      }
       const next = current.filter((tab) => tab.id !== id);
       if (activeId === id) {
         setActiveId(next[0]?.id ?? "");
@@ -551,18 +746,28 @@ export function QueryWorkspace({
   }
 
   const page = active?.page ?? null;
-  const messageCount = page?.done ? page.rowCount ?? page.fetched : page?.fetched ?? 0;
+  const columnPages = (active?.pages ?? []).filter((item) => item.columns.length > 0);
+  const maximizedId = columnPages.some((item) => item.queryId === active?.maximizedQueryId) ? active?.maximizedQueryId ?? null : null;
+  const footerPage = columnPages.find((item) => item.queryId === maximizedId) ?? page;
   const canSave = Boolean(tabConnection && active && active.sql.trim() !== "" && !active.running && !savingScript);
-  const canClose = Boolean(active && tabs.length > 1 && !active.running);
+  const canClose = Boolean(active && !active.running);
   const canExport = Boolean(page?.columns.length);
   const menuReady = Boolean(active && shortcutsActive && !confirmSql && !saveOpen && !exportOpen);
 
   function openSaveDialog() {
     if (!active || !canSave) return;
-    setSaveName(active.scriptName || active.title || "Consulta");
-    setSaveError(null);
-    setFavoriteOnSave(false);
-    setSaveOpen(true);
+    beginSave(false);
+  }
+
+  async function chooseSaveFolder() {
+    try {
+      const selected = await open({ title: "Escolher pasta", directory: true, multiple: false });
+      if (typeof selected === "string" && selected.trim()) {
+        setSaveFolder(selected);
+      }
+    } catch (error) {
+      setSaveError(errorMessage(error));
+    }
   }
 
   commandRef.current = (command) => {
@@ -582,7 +787,11 @@ export function QueryWorkspace({
   }, [menuReady, canSave, canClose, canExport, resultsOpen, onMenuState]);
 
   return (
-    <section className={`query-workspace${dragging ? " dragging" : ""}`} ref={workspaceRef}>
+    <section
+      className={`query-workspace${dragging ? " dragging" : ""}`}
+      ref={workspaceRef}
+      onContextMenu={(event) => openWorkspaceMenu(active ? "editor" : "blank", event)}
+    >
       <div className="query-tabs" role="tablist" aria-label="Consultas">
         {tabs.map((tab, index) => {
           const connection = connections.find((item) => item.id === tab.connectionId);
@@ -617,15 +826,13 @@ export function QueryWorkspace({
                 </span>
                 <span className="query-tab-dot" data-state={tab.running ? "running" : connected ? "connected" : "disconnected"} aria-hidden="true" />
               </button>
-              {tabs.length > 1 ? (
-                <button type="button" className="tab-close" disabled={tab.running} aria-label={`Fechar ${tab.title}`} onClick={() => closeTab(tab.id)}>
-                  <X size={12} aria-hidden="true" />
-                </button>
-              ) : null}
+              <button type="button" className="tab-close" disabled={tab.running} aria-label={`Fechar ${tab.title}`} onClick={() => closeTab(tab.id)}>
+                <X size={12} aria-hidden="true" />
+              </button>
             </div>
           );
         })}
-        <button type="button" className="tab-add" aria-label="Nova aba" onClick={addTab}>
+        <button type="button" className="tab-add" aria-label="Nova aba" onClick={() => addTab()}>
           <Plus size={14} aria-hidden="true" />
         </button>
       </div>
@@ -744,6 +951,7 @@ export function QueryWorkspace({
             key={active.id}
             ref={editorRef}
             value={active.sql}
+            language={active.plain ? "plaintext" : "sql"}
             engine={active.engine}
             database={active.engine === "sqlserver" ? active.database : null}
             catalog={tabCatalog}
@@ -752,9 +960,11 @@ export function QueryWorkspace({
             onRun={askRun}
           />
         </div>
-      ) : null}
+      ) : (
+        <WelcomeHome actions={welcomeActions ?? []} />
+      )}
 
-      {resultsOpen ? (
+      {active && resultsOpen ? (
         <div
           className={`query-split${dragging ? " dragging" : ""}`}
           role="separator"
@@ -777,7 +987,7 @@ export function QueryWorkspace({
 
       {!resultsOpen && active?.error ? <Banner tone="error">{active.error}</Banner> : null}
 
-      {resultsOpen ? <div className="query-result">
+      {active && resultsOpen ? <div className="query-result">
         <div className="query-result-tabs" role="tablist" aria-label="Retorno da consulta">
           {RESULT_VIEWS.map(({ id, label }) => (
             <button
@@ -801,16 +1011,38 @@ export function QueryWorkspace({
         </div>
         <div className="query-result-content" role="tabpanel" id={`${resultId}-panel-results`} aria-labelledby={`${resultId}-tab-results`} hidden={resultView !== "results"}>
           {active?.error ? <Banner tone="error">{active.error}</Banner> : null}
-          {page?.truncated ? <Banner tone="info">O resultado foi limitado. Refine a consulta para obter todas as linhas desejadas.</Banner> : null}
-          {page && page.columns.length > 0 ? <ResultGrid page={page} onExport={exportResult} /> : null}
-          {page && page.columns.length === 0 ? <p className="query-empty">{page.command} concluído em {page.durationMs} ms.</p> : null}
+          {(active?.pages ?? []).some((item) => item.truncated) ? <Banner tone="info">O resultado foi limitado. Refine a consulta para obter todas as linhas desejadas.</Banner> : null}
+          {columnPages.length > 1 ? (
+            <div className={maximizedId ? "result-sets maximized" : "result-sets"}>
+              {(maximizedId ? columnPages.filter((item) => item.queryId === maximizedId) : active?.pages ?? []).map((item) => item.columns.length > 0 ? (
+                <div
+                  key={item.queryId}
+                  className={maximizedId ? "result-set fill" : "result-set"}
+                  style={maximizedId ? undefined : { height: stackedSetHeight(item.rows.length) }}
+                >
+                  <ResultGrid
+                    page={item}
+                    onExport={exportResult}
+                    maximized={item.queryId === maximizedId}
+                    onToggleMaximize={() => active && patch(active.id, {
+                      maximizedQueryId: item.queryId === maximizedId ? null : item.queryId,
+                    })}
+                  />
+                </div>
+              ) : (
+                <p key={item.queryId} className="query-empty result-set-note">{item.command} concluído em {item.durationMs} ms.</p>
+              ))}
+            </div>
+          ) : page && page.columns.length > 0 ? <ResultGrid page={page} onExport={exportResult} /> : null}
+          {columnPages.length <= 1 && page && page.columns.length === 0 ? <p className="query-empty">{page.command} concluído em {page.durationMs} ms.</p> : null}
           {!page && !active?.error ? <p className="query-empty">O resultado da aba aparece aqui. Arraste a divisória para aumentar ou diminuir.</p> : null}
         </div>
         <div className="query-result-messages" role="tabpanel" id={`${resultId}-panel-messages`} aria-labelledby={`${resultId}-tab-messages`} tabIndex={0} hidden={resultView !== "messages"}>
-          {active?.error ? <Banner tone="error">{active.error}</Banner> : page ? (
-            <p>{page.command} · {page.durationMs} ms · {messageCount.toLocaleString("pt-BR")} {messageCount === 1 ? "linha" : "linhas"}{page.done ? "" : messageCount === 1 ? " carregada" : " carregadas"}</p>
+          {active?.error ? <Banner tone="error">{active.error}</Banner> : null}
+          {(active?.pages.length ?? 0) > 1 ? active.pages.map((item) => <p key={item.queryId}>{formatMessage(item)}</p>) : page ? (
+            <p>{formatMessage(page)}</p>
           ) : <p>{active?.running ? "Executando consulta…" : "Nenhuma mensagem da consulta."}</p>}
-          {page?.truncated ? <p>O resultado foi limitado.</p> : null}
+          {page?.truncated && (active?.pages.length ?? 0) <= 1 ? <p>O resultado foi limitado.</p> : null}
         </div>
       </div> : null}
 
@@ -847,9 +1079,30 @@ export function QueryWorkspace({
           }}
         >
           <div className="dialog-form">
-            {favoriteOnSave ? <p>A consulta ainda não está salva. Ela fica neste computador e entra nos favoritos.</p> : null}
+            <p>
+              {favoriteOnSave
+                ? "A consulta entra nos favoritos deste computador. A pasta grava o arquivo .sql no lugar escolhido."
+                : "A consulta fica neste computador. Escolha uma pasta para gravar o arquivo .sql também."}
+            </p>
             <Field label="Nome" error={saveError ?? undefined}>
               <input value={saveName} onChange={(event) => setSaveName(event.target.value)} />
+            </Field>
+            <Field label="Pasta">
+              <div className="save-folder">
+                <input value={saveFolder} placeholder="Opcional" onChange={(event) => setSaveFolder(event.target.value)} />
+                <Button onClick={() => void chooseSaveFolder()}>Escolher pasta</Button>
+              </div>
+            </Field>
+            <Field label="Grupo de favoritos">
+              <select value={saveGroupId} onChange={(event) => setSaveGroupId(event.target.value)}>
+                <option value="">Sem grupo</option>
+                {scriptGroups.map((group) => (
+                  <option key={group.id} value={group.id}>{group.name}</option>
+                ))}
+              </select>
+            </Field>
+            <Field label="Novo grupo" hint="Ex.: Oracle ou SQL. O grupo fica nos favoritos.">
+              <input value={newGroupName} onChange={(event) => setNewGroupName(event.target.value)} />
             </Field>
             <div className="form-actions">
               <Button variant="primary" busy={savingScript} onClick={() => void saveScript()}>
@@ -882,12 +1135,53 @@ export function QueryWorkspace({
           </div>
         </Dialog>
       ) : null}
-      {resultsOpen && resultView === "results" && page && page.columns.length > 0 ? (
+      {resultsOpen && resultView === "results" && footerPage && footerPage.columns.length > 0 ? (
         <footer className="query-pager">
           <span>
-            {page.command} · {page.durationMs} ms · {page.rows.length.toLocaleString("pt-BR")} {page.done ? "linhas" : "linhas carregadas"}
+            {columnPages.length > 1 && !maximizedId
+              ? columnPages.map((item, index) => `${index + 1} · ${item.command} · ${item.rows.length.toLocaleString("pt-BR")} ${item.done ? "linhas" : "linhas carregadas"}`).join(" · ")
+              : `${footerPage.command} · ${footerPage.durationMs} ms · ${footerPage.rows.length.toLocaleString("pt-BR")} ${footerPage.done ? "linhas" : "linhas carregadas"}`}
           </span>
         </footer>
+      ) : null}
+      {workspaceMenu ? createPortal(
+        <div
+          ref={workspaceMenuRef}
+          className="workspace-menu"
+          role="menu"
+          aria-label={workspaceMenu.kind === "editor" ? "Ações da consulta" : "Ações da área de trabalho"}
+          style={{ left: workspaceMenu.x, top: workspaceMenu.y }}
+        >
+          {workspaceMenu.kind === "editor" ? (
+            <>
+              <button type="button" role="menuitem" disabled><span>Ir para definição</span><kbd>F12</kbd></button>
+              <button type="button" role="menuitem" disabled><span>Espiar</span></button>
+              <div role="separator" />
+              <button type="button" role="menuitem" onClick={() => runEditorAction("occurrences")}><span>Alterar todas as ocorrências</span><kbd>Ctrl+F2</kbd></button>
+              <button type="button" role="menuitem" disabled><span>Formatar documento com…</span></button>
+              <button type="button" role="menuitem" disabled><span>Formatar o documento</span><kbd>Shift+Alt+F</kbd></button>
+              <button type="button" role="menuitem" disabled><span>Refatorar…</span><kbd>Ctrl+Shift+R</kbd></button>
+              <div role="separator" />
+              <button type="button" role="menuitem" onClick={() => runEditorAction("cut")}><span>Recortar</span><kbd>Ctrl+X</kbd></button>
+              <button type="button" role="menuitem" onClick={() => runEditorAction("copy")}><span>Copiar</span><kbd>Ctrl+C</kbd></button>
+              <button type="button" role="menuitem" onClick={() => runEditorAction("paste")}><span>Colar</span><kbd>Ctrl+V</kbd></button>
+              <div role="separator" />
+              <button type="button" role="menuitem" onClick={() => runEditorAction("palette")}><span>Paleta de comandos…</span><kbd>Ctrl+Shift+P</kbd></button>
+            </>
+          ) : (
+            <>
+              <button type="button" role="menuitem" onClick={() => { setWorkspaceMenu(null); addTab(false); }}><span>Nova consulta</span></button>
+              <button type="button" role="menuitem" onClick={() => { setWorkspaceMenu(null); addTab(true); }}><span>Novo arquivo de texto</span></button>
+              <button type="button" role="menuitem" disabled={!onOpenSqlFile} onClick={() => { setWorkspaceMenu(null); onOpenSqlFile?.(); }}><span>Abrir arquivo SQL…</span><kbd>Ctrl+O</kbd></button>
+              <div role="separator" />
+              <button type="button" role="menuitem" disabled><span>Dividir para cima</span></button>
+              <button type="button" role="menuitem" disabled><span>Dividir para baixo</span></button>
+              <button type="button" role="menuitem" disabled><span>Dividir à esquerda</span></button>
+              <button type="button" role="menuitem" disabled><span>Dividir à direita</span></button>
+            </>
+          )}
+        </div>,
+        document.body,
       ) : null}
     </section>
   );

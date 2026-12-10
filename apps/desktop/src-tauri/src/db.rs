@@ -5,12 +5,14 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
 
 use crate::error::AppError;
-use crate::models::{AppSettings, Engine, HistoryEntry, ScriptEntry, ThemePreference, UpdateSettingsRequest};
+use crate::models::{AppSettings, Engine, HistoryEntry, ScriptEntry, ScriptGroup, ThemePreference, UpdateSettingsRequest};
 
 const THEME: &str = "theme";
 const CONNECT_TIMEOUT: &str = "connect_timeout_secs";
 const STATEMENT_TIMEOUT: &str = "statement_timeout_secs";
 const SIDEBAR_WIDTH: &str = "sidebar_width";
+const NEWS_SEEN_VERSION: &str = "news_seen_version";
+const MCP_CONNECTION_IDS: &str = "mcp_connection_ids";
 
 const SELECT_CONNECTION: &str = "
     SELECT id, group_id, name, engine, host, port, database_name, schema_name,
@@ -189,6 +191,23 @@ impl Database {
             let restore_foreign_keys = self.conn.pragma_update(None, "foreign_keys", true);
             migration?;
             restore_foreign_keys?;
+        }
+        if version < 7 {
+            let tx = self.conn.transaction()?;
+            tx.execute_batch(
+                "
+                CREATE TABLE IF NOT EXISTS script_groups (
+                    id TEXT PRIMARY KEY,
+                    name TEXT NOT NULL,
+                    sort_order INTEGER NOT NULL,
+                    created_at TEXT NOT NULL
+                );
+                ALTER TABLE scripts ADD COLUMN file_path TEXT;
+                ALTER TABLE scripts ADD COLUMN group_id TEXT;
+                INSERT INTO schema_migrations (version) VALUES (7);
+                ",
+            )?;
+            tx.commit()?;
         }
         Ok(())
     }
@@ -375,6 +394,8 @@ impl Database {
             connect_timeout_secs: self.clamped(CONNECT_TIMEOUT, 15, 1, 120)?,
             statement_timeout_secs: self.clamped(STATEMENT_TIMEOUT, 30, 1, 3600)?,
             sidebar_width: self.clamped(SIDEBAR_WIDTH, 300, 240, 480)?,
+            news_seen_version: self.setting(NEWS_SEEN_VERSION)?.filter(|value| version_ok(value)),
+            mcp_connection_ids: self.mcp_ids()?,
         })
     }
 
@@ -406,7 +427,25 @@ impl Database {
             }
             self.set_setting(SIDEBAR_WIDTH, &value.to_string())?;
         }
+        if let Some(value) = &input.news_seen_version {
+            if !version_ok(value) {
+                return Err(AppError::message("Versão inválida."));
+            }
+            self.set_setting(NEWS_SEEN_VERSION, value)?;
+        }
+        if let Some(ids) = &input.mcp_connection_ids {
+            let clean = sanitize_mcp_ids(ids)?;
+            self.set_setting(MCP_CONNECTION_IDS, &serde_json::to_string(&clean).unwrap_or_else(|_| "[]".to_string()))?;
+        }
         self.load_settings()
+    }
+
+    fn mcp_ids(&self) -> Result<Vec<String>, AppError> {
+        let Some(raw) = self.setting(MCP_CONNECTION_IDS)? else {
+            return Ok(Vec::new());
+        };
+        let parsed = serde_json::from_str::<Vec<String>>(&raw).unwrap_or_default();
+        Ok(sanitize_mcp_ids(&parsed).unwrap_or_default())
     }
 
     fn setting(&self, key: &str) -> Result<Option<String>, AppError> {
@@ -432,6 +471,34 @@ impl Database {
         let parsed = raw.parse::<u32>().unwrap_or(default);
         Ok(parsed.clamp(min, max))
     }
+}
+
+fn version_ok(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 32
+        && value
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '+' | '-'))
+}
+
+fn sanitize_mcp_ids(ids: &[String]) -> Result<Vec<String>, AppError> {
+    if ids.len() > 200 {
+        return Err(AppError::message("Há conexões demais liberadas para o agente."));
+    }
+    let mut seen = Vec::new();
+    for id in ids {
+        let id = id.trim();
+        if id.is_empty() {
+            continue;
+        }
+        if id.len() > 80 || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+            return Err(AppError::message("Identificador de conexão inválido para o agente."));
+        }
+        if !seen.iter().any(|current: &String| current == id) {
+            seen.push(id.to_string());
+        }
+    }
+    Ok(seen)
 }
 
 fn read_group(row: &rusqlite::Row<'_>) -> rusqlite::Result<GroupRecord> {
@@ -569,7 +636,7 @@ impl Database {
     pub fn list_scripts(&self, limit: i64) -> Result<Vec<ScriptEntry>, AppError> {
         let cap = limit.clamp(1, 200);
         let mut statement = self.conn.prepare(
-            "SELECT id, name, engine, connection_id, sql, favorite, created_at, updated_at, database_name
+            "SELECT id, name, engine, connection_id, sql, favorite, created_at, updated_at, database_name, file_path, group_id
              FROM scripts
              ORDER BY updated_at DESC, name COLLATE NOCASE
              LIMIT ?1",
@@ -590,6 +657,8 @@ impl Database {
                 created_at: row.get(6)?,
                 updated_at: row.get(7)?,
                 database: row.get(8)?,
+                file_path: row.get(9)?,
+                group_id: row.get(10)?,
             })
         })?;
         rows.collect::<Result<Vec<_>, _>>().map_err(AppError::from)
@@ -597,8 +666,8 @@ impl Database {
 
     pub fn save_script(&self, mut script: ScriptEntry) -> Result<ScriptEntry, AppError> {
         let (favorite, created_at) = self.conn.query_row(
-            "INSERT INTO scripts (id, name, engine, connection_id, sql, favorite, created_at, updated_at, database_name)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+            "INSERT INTO scripts (id, name, engine, connection_id, sql, favorite, created_at, updated_at, database_name, file_path, group_id)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
              ON CONFLICT(id) DO UPDATE SET
                 name = excluded.name,
                 engine = excluded.engine,
@@ -606,7 +675,9 @@ impl Database {
                 sql = excluded.sql,
                 favorite = scripts.favorite OR excluded.favorite,
                 updated_at = excluded.updated_at,
-                database_name = excluded.database_name
+                database_name = excluded.database_name,
+                file_path = excluded.file_path,
+                group_id = excluded.group_id
              RETURNING favorite, created_at",
             params![
                 script.id,
@@ -618,6 +689,8 @@ impl Database {
                 script.created_at,
                 script.updated_at,
                 script.database,
+                script.file_path,
+                script.group_id,
             ],
             |row| Ok((row.get(0)?, row.get(1)?)),
         )?;
@@ -636,6 +709,102 @@ impl Database {
 
     pub fn delete_script(&self, id: &str) -> Result<bool, AppError> {
         let changed = self.conn.execute("DELETE FROM scripts WHERE id = ?1", [id])?;
+        Ok(changed > 0)
+    }
+
+    pub fn list_script_groups(&self) -> Result<Vec<ScriptGroup>, AppError> {
+        let mut statement = self.conn.prepare(
+            "SELECT id, name, sort_order, created_at FROM script_groups ORDER BY sort_order, name COLLATE NOCASE",
+        )?;
+        let rows = statement.query_map([], |row| {
+            Ok(ScriptGroup {
+                id: row.get(0)?,
+                name: row.get(1)?,
+                sort_order: row.get(2)?,
+                created_at: row.get(3)?,
+            })
+        })?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(AppError::from)
+    }
+
+    pub fn create_script_group(&self, name: &str, now: &str) -> Result<ScriptGroup, AppError> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err(AppError::message("Informe o nome do grupo."));
+        }
+        if name.chars().count() > 80 {
+            return Err(AppError::message("O nome do grupo pode ter no máximo 80 caracteres."));
+        }
+        let taken: bool = self.conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM script_groups WHERE name = ?1 COLLATE NOCASE)",
+            [name],
+            |row| row.get(0),
+        )?;
+        if taken {
+            return Err(AppError::message("Já existe um grupo com esse nome."));
+        }
+        let sort_order: i64 = self.conn.query_row(
+            "SELECT COALESCE(MAX(sort_order), 0) + 1 FROM script_groups",
+            [],
+            |row| row.get(0),
+        )?;
+        let group = ScriptGroup {
+            id: uuid::Uuid::new_v4().to_string(),
+            name: name.to_string(),
+            sort_order,
+            created_at: now.to_string(),
+        };
+        self.conn.execute(
+            "INSERT INTO script_groups (id, name, sort_order, created_at) VALUES (?1, ?2, ?3, ?4)",
+            params![group.id, group.name, group.sort_order, group.created_at],
+        )?;
+        Ok(group)
+    }
+
+    pub fn rename_script_group(&self, id: &str, name: &str) -> Result<bool, AppError> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err(AppError::message("Informe o nome do grupo."));
+        }
+        if name.chars().count() > 80 {
+            return Err(AppError::message("O nome do grupo pode ter no máximo 80 caracteres."));
+        }
+        let taken: bool = self.conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM script_groups WHERE name = ?1 COLLATE NOCASE AND id <> ?2)",
+            params![name, id],
+            |row| row.get(0),
+        )?;
+        if taken {
+            return Err(AppError::message("Já existe um grupo com esse nome."));
+        }
+        let changed = self.conn.execute(
+            "UPDATE script_groups SET name = ?1 WHERE id = ?2",
+            params![name, id],
+        )?;
+        Ok(changed > 0)
+    }
+
+    pub fn delete_script_group(&self, id: &str) -> Result<bool, AppError> {
+        self.conn.execute("UPDATE scripts SET group_id = NULL WHERE group_id = ?1", [id])?;
+        let changed = self.conn.execute("DELETE FROM script_groups WHERE id = ?1", [id])?;
+        Ok(changed > 0)
+    }
+
+    pub fn set_script_group(&self, script_id: &str, group_id: Option<&str>) -> Result<bool, AppError> {
+        if let Some(group_id) = group_id {
+            let exists: bool = self.conn.query_row(
+                "SELECT EXISTS(SELECT 1 FROM script_groups WHERE id = ?1)",
+                [group_id],
+                |row| row.get(0),
+            )?;
+            if !exists {
+                return Err(AppError::message("Grupo não encontrado."));
+            }
+        }
+        let changed = self.conn.execute(
+            "UPDATE scripts SET group_id = ?1 WHERE id = ?2",
+            params![group_id, script_id],
+        )?;
         Ok(changed > 0)
     }
 }
@@ -792,6 +961,8 @@ mod tests {
             database: Some("Vendas".into()),
             sql: "select 1".into(),
             favorite: true,
+            file_path: None,
+            group_id: None,
             created_at: created_at.into(),
             updated_at: created_at.into(),
         };
@@ -929,6 +1100,8 @@ mod tests {
             database: None,
             sql: "select 1".to_string(),
             favorite: false,
+            file_path: None,
+            group_id: None,
             created_at: "2026-12-08T12:00:00Z".to_string(),
             updated_at: "2026-12-08T12:00:00Z".to_string(),
         };
@@ -951,5 +1124,79 @@ mod tests {
         assert!(!database.set_script_favorite("ausente", true).unwrap());
         assert!(database.delete_script("s1").unwrap());
         assert!(database.list_scripts(200).unwrap().is_empty());
+    }
+
+    #[test]
+    fn guarda_novidades_e_conexoes_do_agente() {
+        let dir = tempfile::tempdir().unwrap();
+        let database = Database::open(&dir.path().join("test.sqlite")).unwrap();
+        let saved = database
+            .save_settings(&crate::models::UpdateSettingsRequest {
+                theme: None,
+                connect_timeout_secs: None,
+                statement_timeout_secs: None,
+                sidebar_width: None,
+                news_seen_version: Some("0.1.4".to_string()),
+                mcp_connection_ids: Some(vec!["c1".to_string(), "c1".to_string(), "c2".to_string()]),
+            })
+            .unwrap();
+        assert_eq!(saved.news_seen_version.as_deref(), Some("0.1.4"));
+        assert_eq!(saved.mcp_connection_ids, vec!["c1".to_string(), "c2".to_string()]);
+
+        let again = database
+            .save_settings(&crate::models::UpdateSettingsRequest {
+                theme: Some(crate::models::ThemePreference::Dark),
+                connect_timeout_secs: None,
+                statement_timeout_secs: None,
+                sidebar_width: None,
+                news_seen_version: None,
+                mcp_connection_ids: None,
+            })
+            .unwrap();
+        assert_eq!(again.news_seen_version.as_deref(), Some("0.1.4"));
+        assert_eq!(again.mcp_connection_ids, vec!["c1".to_string(), "c2".to_string()]);
+
+        let error = database
+            .save_settings(&crate::models::UpdateSettingsRequest {
+                theme: None,
+                connect_timeout_secs: None,
+                statement_timeout_secs: None,
+                sidebar_width: None,
+                news_seen_version: None,
+                mcp_connection_ids: Some(vec!["id com espaço".to_string()]),
+            })
+            .unwrap_err();
+        assert!(error.to_string().contains("Identificador"));
+    }
+
+    #[test]
+    fn grupo_de_favoritos_organiza_a_consulta_e_pode_ser_apagado() {
+        let dir = tempfile::tempdir().unwrap();
+        let database = Database::open(&dir.path().join("grupos.sqlite")).unwrap();
+        let oracle = database.create_script_group("Oracle", "2026-12-10T12:00:00Z").unwrap();
+        let sql = database.create_script_group("SQL", "2026-12-10T12:01:00Z").unwrap();
+        assert!(database.create_script_group("oracle", "2026-12-10T12:02:00Z").is_err());
+        let script = database.save_script(ScriptEntry {
+            id: "s1".into(),
+            name: "Notas".into(),
+            engine: Engine::Oracle,
+            connection_id: None,
+            database: None,
+            sql: "select 1".into(),
+            favorite: true,
+            file_path: Some("C:/outras/notas.sql".into()),
+            group_id: Some(oracle.id.clone()),
+            created_at: "2026-12-10T12:03:00Z".into(),
+            updated_at: "2026-12-10T12:03:00Z".into(),
+        }).unwrap();
+        assert_eq!(script.group_id.as_deref(), Some(oracle.id.as_str()));
+        assert_eq!(script.file_path.as_deref(), Some("C:/outras/notas.sql"));
+        assert!(database.set_script_group("s1", Some(&sql.id)).unwrap());
+        assert_eq!(database.list_scripts(20).unwrap()[0].group_id.as_deref(), Some(sql.id.as_str()));
+        assert!(database.rename_script_group(&sql.id, "SQL Server").unwrap());
+        assert_eq!(database.list_script_groups().unwrap()[1].name, "SQL Server");
+        assert!(database.delete_script_group(&sql.id).unwrap());
+        assert!(database.list_scripts(20).unwrap()[0].group_id.is_none());
+        assert_eq!(database.list_script_groups().unwrap().len(), 1);
     }
 }

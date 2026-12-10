@@ -159,7 +159,7 @@ function tediousConfig(config: SqlServerConfig): ConnectionConfiguration {
       encrypt: config.encrypt,
       trustServerCertificate: config.trustServerCertificate,
       connectTimeout: config.connectTimeoutMs,
-      requestTimeout: config.statementTimeoutMs,
+      requestTimeout: 0,
       rowCollectionOnDone: false,
       rowCollectionOnRequestCompletion: false,
       useColumnNames: false,

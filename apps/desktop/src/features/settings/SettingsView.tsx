@@ -117,7 +117,7 @@ export function SettingsView({
               onChange={(event) => setConnectTimeout(Number(event.target.value))}
             />
           </Field>
-          <Field label="Timeout de comando (s)" hint="Entre 1 e 3600 segundos.">
+          <Field label="Timeout de comando (s)" hint="Não cancela a consulta. Ela segue até terminar, até você cancelar ou até a conexão cair.">
             <input
               type="number"
               min={1}
