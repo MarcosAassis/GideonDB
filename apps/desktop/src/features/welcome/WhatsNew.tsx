@@ -32,13 +32,7 @@ export function WhatsNew({
         <h2>Novidades da versão {version}</h2>
         <ul className="news-list">
           <li>
-            O tempo da consulta aparece uma vez, na barra de status, em segundos.
-          </li>
-          <li>
-            Um duplo clique na barra superior maximiza a janela.
-          </li>
-          <li>
-            Histórico, favoritos, scripts e configurações abrem no painel lateral. A consulta continua na área principal.
+            O agente volta a conectar no Cursor no Windows quando o GideonDB grava o caminho longo do Node.
           </li>
         </ul>
         <label className="check-row">

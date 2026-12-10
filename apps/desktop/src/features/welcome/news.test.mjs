@@ -11,6 +11,8 @@ test("mostra as novidades até a versão atual ser dispensada", () => {
   assert.equal(shouldShowNews("1.0.1", "1.0.1"), false);
   assert.equal(shouldShowNews("1.0.1", "1.0.2"), true);
   assert.equal(shouldShowNews("1.0.2", "1.0.2"), false);
+  assert.equal(shouldShowNews("1.0.2", "1.0.3"), true);
+  assert.equal(shouldShowNews("1.0.3", "1.0.3"), false);
   assert.equal(shouldShowNews(null, undefined), false);
   assert.equal(shouldShowNews(null, ""), false);
 });

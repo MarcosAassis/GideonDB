@@ -92,7 +92,14 @@ impl DriverHost {
                 "O servidor do agente ainda não está nesta instalação. Atualize o GideonDB ou gere o host de drivers.",
             ));
         }
-        Ok((resolve_executable(&self.node), vec![script.display().to_string()]))
+        let mut args = Vec::new();
+        if windows_verbatim_path(&script) {
+            // O host interno já passa esta flag: sem ela o realpath do Node
+            // faz lstat em "C:" e o processo morre com EISDIR antes do MCP subir.
+            args.push("--preserve-symlinks-main".to_string());
+        }
+        args.push(script.display().to_string());
+        Ok((resolve_executable(&self.node), args))
     }
 
     pub fn is_running(&self) -> bool {
@@ -161,18 +168,10 @@ impl DriverHost {
         }
 
         let mut command = Command::new(&self.node);
-        #[cfg(windows)]
-        {
-            use std::path::{Component, Prefix};
-            if matches!(
-                self.script.components().next(),
-                Some(Component::Prefix(prefix))
-                    if matches!(prefix.kind(), Prefix::VerbatimDisk(_) | Prefix::VerbatimUNC(_, _) | Prefix::Verbatim(_))
-            ) {
-                // Tauri resolve os recursos com caminhos \\?\. O realpath do
-                // carregador de entrada do Node pode tentar acessar "C:" como arquivo.
-                command.arg("--preserve-symlinks-main");
-            }
+        if windows_verbatim_path(&self.script) {
+            // Tauri resolve os recursos com caminhos \\?\. O realpath do
+            // carregador de entrada do Node pode tentar acessar "C:" como arquivo.
+            command.arg("--preserve-symlinks-main");
         }
         command.arg(&self.script).env("NODE_NO_WARNINGS", "1");
         Ok(command)
@@ -304,6 +303,23 @@ fn host_closed() -> AppError {
     AppError::message("O host de drivers encerrou. Conecte-se novamente.")
 }
 
+fn windows_verbatim_path(path: &std::path::Path) -> bool {
+    #[cfg(windows)]
+    {
+        use std::path::{Component, Prefix};
+        matches!(
+            path.components().next(),
+            Some(Component::Prefix(prefix))
+                if matches!(prefix.kind(), Prefix::VerbatimDisk(_) | Prefix::VerbatimUNC(_, _) | Prefix::Verbatim(_))
+        )
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = path;
+        false
+    }
+}
+
 fn resolve_executable(node: &std::path::Path) -> String {
     if node.is_absolute() {
         return node.display().to_string();
@@ -408,6 +424,40 @@ mod tests {
             assert_eq!(args.first(), Some(&expected_first_arg));
             assert_eq!(args.last(), Some(&path.as_os_str()));
         }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn mcp_launch_preserves_symlinks_on_verbatim_script() {
+        let directory = tempfile::tempdir().unwrap();
+        let entry = directory.path().join("index.js");
+        fs::write(&entry, "").unwrap();
+        let mcp_dir = directory.path().join("mcp");
+        fs::create_dir(&mcp_dir).unwrap();
+        fs::write(mcp_dir.join("main.js"), "").unwrap();
+
+        let plain = DriverHost {
+            script: entry.clone(),
+            ..DriverHost::new(None)
+        };
+        let (_, plain_args) = plain.mcp_launch().unwrap();
+        let plain_main = entry.with_file_name("mcp").join("main.js");
+        assert_eq!(plain_args, vec![plain_main.display().to_string()]);
+
+        let verbatim = DriverHost {
+            script: entry.canonicalize().unwrap(),
+            ..DriverHost::new(None)
+        };
+        let (_, args) = verbatim.mcp_launch().unwrap();
+        let verbatim_main = plain_main.canonicalize().unwrap();
+        assert!(verbatim_main.to_string_lossy().starts_with(r"\\?\"));
+        assert_eq!(
+            args,
+            vec![
+                "--preserve-symlinks-main".to_string(),
+                verbatim_main.display().to_string(),
+            ]
+        );
     }
 
     fn pending(requests: &HostRequests, id: &str) -> Receiver<String> {
