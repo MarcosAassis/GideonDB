@@ -363,7 +363,7 @@ test("QueryWorkspace: execução e cancelamento isolados por conexão", {
 
   await click("Mensagens");
   assert.deepEqual((await state()).rows, []);
-  assert.equal((await state()).messages, "SELECT · 1 ms · 1 linha");
+  assert.equal((await state()).messages, "SELECT · 0,001 s · 1 linha");
   await click("Resultados");
   assert.deepEqual((await state()).rows, ["resultado B"]);
   const layout = await evaluate(`(() => {
@@ -378,12 +378,13 @@ test("QueryWorkspace: execução e cancelamento isolados por conexão", {
   })()`);
   assert.ok(layout.contentWidth < layout.scrollWidth);
   assert.ok(layout.railRight && layout.railBelow);
+  assert.match((await state()).status, /SELECT · 1 linha · 0,001 s/);
+  assert.equal(await evaluate("document.querySelector('.query-pager')"), null);
   await evaluate("document.querySelector('.result-grid-rail [aria-label=\"Salvar como XML\"]').click()");
   const [dialog, written] = await waitFor(() => evaluate("queryFixture.fileCalls"), (all) => all.length === 2, "A exportação XML não chegou à API");
   assert.deepEqual(dialog.options.filters, [{ name: "XML", extensions: ["xml"] }]);
   assert.equal(written.path, "C:/fake/resultado.xml");
   assert.ok(written.text.includes("<row><cell>resultado B</cell></row>"));
-  assert.match(await evaluate("document.querySelector('.query-pager').textContent"), /SELECT · 1 ms/);
   await click("Exibir resultado");
   assert.equal(await evaluate("document.querySelector('.query-result') === null"), true);
   await evaluate("window.dispatchEvent(new KeyboardEvent('keydown', { key: 'r', ctrlKey: true, cancelable: true }))");

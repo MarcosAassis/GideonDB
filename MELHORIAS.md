@@ -57,3 +57,8 @@ A confirmação ajuda a evitar cliques acidentais; não é controle de permissõ
 - [x] O botão direito na consulta abre o menu do editor. Na área vazia, abre nova consulta, arquivo de texto ou arquivo SQL.
 - [x] Atalhos do editor para cursores adicionais (`Shift+Alt+Seta`), salto de palavra (`Ctrl+Seta`) e comentário de linha (`Ctrl+K Ctrl+C` / `Ctrl+K Ctrl+U`).
 - [ ] Formatar SQL, ir para definição e dividir o editor. Os itens aparecem no menu e ficam desativados.
+
+## 9. Versão 1.0.2
+- [x] Mostrar o comando, as linhas e o tempo da consulta uma vez, na barra de status, em segundos.
+- [x] Maximizar a janela com duplo clique na barra superior, sem voltar ao tamanho anterior no mesmo clique.
+- [x] Abrir histórico, favoritos, scripts e configurações no painel lateral, no mesmo lugar de conexões e agente, sem fechar a consulta.

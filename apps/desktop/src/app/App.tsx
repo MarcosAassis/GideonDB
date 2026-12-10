@@ -22,8 +22,16 @@ import { ToastProvider, useToast } from "./toast";
 import { TopMenu } from "./TopMenu";
 import { updateStatus, useAppUpdate } from "./updates";
 
-type Section = "connections" | "history" | "favorites" | "scripts" | "settings";
-type Sidebar = "connections" | "agent";
+type Sidebar = "connections" | "agent" | "history" | "favorites" | "scripts" | "settings";
+
+const PANEL_TITLES: Record<Sidebar, string> = {
+  connections: "Conexões",
+  agent: "Agente",
+  history: "Histórico",
+  favorites: "Favoritos",
+  scripts: "Scripts SQL",
+  settings: "Configurações",
+};
 
 interface PendingSql {
   connectionId: string;
@@ -70,7 +78,6 @@ function Shell() {
   const updates = useAppUpdate();
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [bootError, setBootError] = useState<string | null>(null);
-  const [section, setSection] = useState<Section>("connections");
   const [sidebar, setSidebar] = useState<Sidebar>("connections");
   const [connectionsOpen, setConnectionsOpen] = useState(true);
   const [cascadeNode, setCascadeNode] = useState<HTMLDivElement | null>(null);
@@ -88,10 +95,8 @@ function Shell() {
   const [focusId, setFocusId] = useState<string | null>(null);
   const [status, setStatus] = useState("Nenhuma conexão ativa");
   const widthRef = useRef(settings?.sidebarWidth ?? 300);
-  const sectionRef = useRef<Section>("connections");
   const sidebarRef = useRef<Sidebar>("connections");
   const panelRef = useRef(true);
-  sectionRef.current = section;
   sidebarRef.current = sidebar;
   panelRef.current = connectionsOpen;
 
@@ -109,19 +114,17 @@ function Shell() {
 
   const onStatus = useCallback((text: string) => setStatus(text), []);
 
-  const showSidebar = useCallback((mode: Sidebar) => {
-    if (sectionRef.current === "connections" && sidebarRef.current === mode && panelRef.current) {
+  const showSidebar = useCallback((mode: Sidebar, force = false) => {
+    if (!force && sidebarRef.current === mode && panelRef.current) {
       setConnectionsOpen(false);
       return;
     }
     setSidebar(mode);
-    setSection("connections");
     setConnectionsOpen(true);
   }, []);
   const toggleConnections = useCallback(() => showSidebar("connections"), [showSidebar]);
 
   const requestWorkbench = useCallback((kind: "new-query" | "new-connection") => {
-    setSection("connections");
     setWorkbenchRequest({ kind });
   }, []);
 
@@ -130,7 +133,7 @@ function Shell() {
   const openSqlPath = useCallback(async (path: string) => {
     const file = await api.readSqlFile(path);
     rememberRecentSql({ path: file.path, name: file.name });
-    setSection("connections");
+    setSidebar("connections");
     setConnectionsOpen(true);
     setWorkbenchRequest({ kind: "open-sql", sql: file.sql, name: file.name, path: file.path });
   }, []);
@@ -303,8 +306,8 @@ function Shell() {
   const themeLabel =
     settings.theme === "dark" ? "Tema escuro" : settings.theme === "light" ? "Tema claro" : "Tema do sistema";
   const ThemeIcon = settings.theme === "dark" ? Moon : settings.theme === "light" ? Sun : Monitor;
-  const panelOpen = connectionsOpen && section === "connections";
-  const currentQuery = section === "connections" ? queryMenu : null;
+  const panelOpen = connectionsOpen;
+  const currentQuery = queryMenu;
   const bound = (id: string) => shortcutFor(id, overrides) || undefined;
   const editAction = (id: QueryMenuCommand, label: string) => ({
     id, label, shortcut: bound(id), disabled: !currentQuery, run: () => runQueryCommand(id),
@@ -319,7 +322,7 @@ function Shell() {
     file: [
       { id: "new-query", label: "Nova consulta", shortcut: bound("new-query"), run: () => requestWorkbench("new-query") },
       { id: "new-connection", label: "Nova conexão", shortcut: bound("new-connection"), run: () => requestWorkbench("new-connection") },
-      { id: "open-script", label: "Abrir script salvo", run: () => setSection("scripts") },
+      { id: "open-script", label: "Abrir script salvo", run: () => showSidebar("scripts", true) },
       { id: "open-sql-file", label: "Abrir arquivo SQL…", shortcut: bound("open-sql-file"), run: () => void openSqlFile() },
       null,
       { id: "save-script", label: "Salvar script…", shortcut: bound("save-script"), disabled: !currentQuery?.canSave, run: () => runQueryCommand("save-script") },
@@ -337,15 +340,15 @@ function Shell() {
       { id: "connections", label: panelOpen && sidebar === "connections" ? "Ocultar painel de conexões" : "Mostrar painel de conexões", shortcut: bound("toggle-connections"), run: toggleConnections },
       { id: "agent", label: panelOpen && sidebar === "agent" ? "Ocultar painel do agente" : "Mostrar painel do agente", run: () => showSidebar("agent") },
       { id: "results", label: currentQuery?.resultsOpen ? "Ocultar resultados" : "Mostrar resultados", shortcut: bound("toggle-results"), disabled: !currentQuery, run: () => runQueryCommand("toggle-results") },
-      { id: "history", label: "Histórico de consultas", run: () => setSection("history") },
-      { id: "favorites", label: "Favoritos", run: () => setSection("favorites") }, null,
+      { id: "history", label: "Histórico de consultas", run: () => showSidebar("history") },
+      { id: "favorites", label: "Favoritos", run: () => showSidebar("favorites") }, null,
       { id: "theme", label: "Alternar tema", run: cycleTheme },
-      { id: "settings", label: "Configurações", run: () => setSection("settings") },
+      { id: "settings", label: "Configurações", run: () => showSidebar("settings") },
     ],
     help: [
       { id: "shortcuts", label: "Configurar atalhos de teclado", run: () => setShortcutsOpen(true) },
       { id: "updates", label: "Verificar atualizações…", disabled: !updates.enabled || updates.busy, run: () => {
-        setSection("settings");
+        showSidebar("settings", true);
         void updates.checkForUpdate(true);
       } },
       { id: "about", label: "Sobre o GideonDB", run: () => {
@@ -366,28 +369,18 @@ function Shell() {
       <nav className="activity" aria-label="Principal">
         {NAV.map((item) => {
           const Icon = item.icon;
-          const current = item.id === "connections" || item.id === "agent"
-            ? panelOpen && sidebar === item.id
-            : item.enabled && section === item.id;
+          const current = item.enabled && panelOpen && sidebar === item.id;
           return (
             <button
               key={item.id}
               type="button"
               className="activity-button"
               aria-current={current ? "page" : undefined}
-              aria-expanded={item.id === "connections" || item.id === "agent" ? current : undefined}
+              aria-expanded={current}
               disabled={!item.enabled}
               title={item.enabled ? item.label : `${item.label} · ${item.phase}`}
               aria-label={item.enabled ? item.label : `${item.label}, ${item.phase}`}
-              onClick={() => {
-                if (item.id === "connections" || item.id === "agent") {
-                  showSidebar(item.id);
-                  return;
-                }
-                if (item.id === "history" || item.id === "settings" || item.id === "favorites" || item.id === "scripts") {
-                  setSection(item.id);
-                }
-              }}
+              onClick={() => showSidebar(item.id)}
             >
               <Icon size={17} aria-hidden="true" />
             </button>
@@ -403,7 +396,7 @@ function Shell() {
             className="resizer"
             role="separator"
             aria-orientation="vertical"
-            aria-label={sidebar === "agent" ? "Redimensionar agente" : "Redimensionar conexões"}
+            aria-label={`Redimensionar ${PANEL_TITLES[sidebar].toLowerCase()}`}
             tabIndex={0}
             onPointerDown={(event) => {
               const startX = event.clientX;
@@ -423,12 +416,12 @@ function Shell() {
             }}
           />
           <header className="panel-title">
-            <span>{sidebar === "agent" ? "Agente" : "Conexões"}</span>
+            <span>{PANEL_TITLES[sidebar]}</span>
             <button
               type="button"
               className="panel-hide"
-              aria-label={sidebar === "agent" ? "Ocultar agente" : "Ocultar conexões"}
-              title={sidebar === "agent" ? "Ocultar agente" : "Ocultar conexões (Ctrl+B)"}
+              aria-label={sidebar === "connections" ? "Ocultar conexões" : `Ocultar ${PANEL_TITLES[sidebar].toLowerCase()}`}
+              title={sidebar === "connections" ? "Ocultar conexões (Ctrl+B)" : `Ocultar ${PANEL_TITLES[sidebar].toLowerCase()}`}
               onClick={() => setConnectionsOpen(false)}
             >
               <PanelLeftClose size={16} />
@@ -444,18 +437,86 @@ function Shell() {
                 }}
               />
             </div>
-          ) : (
+          ) : sidebar === "connections" ? (
             <div className="panel-body" ref={setCascadeNode} />
+          ) : (
+            <div className="panel-body">
+              {sidebar === "history" ? (
+                <HistoryView
+                  onOpen={(entry) => {
+                    if (!entry.connectionId) {
+                      pushToast("error", "A conexão deste histórico não está mais salva.");
+                      return;
+                    }
+                    setPendingSql({ connectionId: entry.connectionId, sql: entry.sql, token: Date.now(), database: entry.database });
+                  }}
+                />
+              ) : null}
+              {sidebar === "favorites" ? (
+                <FavoritesView
+                  onOpen={(connection) => setFocusId(connection.id)}
+                  onOpenScript={(script) => {
+                    if (!script.connectionId) {
+                      pushToast("error", "A conexão desta consulta não está mais salva.");
+                      return;
+                    }
+                    setPendingSql({
+                      connectionId: script.connectionId,
+                      sql: script.sql,
+                      token: Date.now(),
+                      scriptId: script.id,
+                      scriptName: script.name,
+                      favorite: true,
+                      database: script.database,
+                      filePath: script.filePath,
+                      groupId: script.groupId,
+                    });
+                  }}
+                />
+              ) : null}
+              {sidebar === "scripts" ? (
+                <ScriptsView
+                  onOpen={(script) => {
+                    if (!script.connectionId) {
+                      pushToast("error", "A conexão deste script não está mais salva.");
+                      return;
+                    }
+                    setPendingSql({
+                      connectionId: script.connectionId,
+                      sql: script.sql,
+                      token: Date.now(),
+                      scriptId: script.id,
+                      scriptName: script.name,
+                      favorite: script.favorite,
+                      database: script.database,
+                      filePath: script.filePath,
+                      groupId: script.groupId,
+                    });
+                  }}
+                />
+              ) : null}
+              {sidebar === "settings" ? (
+                <SettingsView
+                  settings={settings}
+                  updates={updates}
+                  onChange={(next) => {
+                    setSettings(next);
+                    widthRef.current = next.sidebarWidth;
+                    applyTheme(next.theme);
+                  }}
+                />
+              ) : null}
+            </div>
           )}
         </aside>
       ) : null}
       <main className="workspace">
-        <div className={`workspace-layer${section === "connections" ? "" : " is-hidden"}`}>
+        <div className="workspace-layer">
           <ConnectionsView
             settings={settings}
             onStatus={onStatus}
             cascadeNode={cascadeNode}
-            visible={section === "connections"}
+            visible
             pendingSql={pendingSql}
             onPendingConsumed={clearPendingSql}
             focusId={focusId}
@@ -469,78 +530,6 @@ function Shell() {
             resultsShortcut={shortcutFor("toggle-results", overrides)}
           />
         </div>
-        {section === "history" ? (
-          <HistoryView
-            onOpen={(entry) => {
-              if (!entry.connectionId) {
-                pushToast("error", "A conexão deste histórico não está mais salva.");
-                return;
-              }
-              setPendingSql({ connectionId: entry.connectionId, sql: entry.sql, token: Date.now(), database: entry.database });
-              setConnectionsOpen(true);
-              setSection("connections");
-            }}
-          />
-        ) : section === "favorites" ? (
-          <FavoritesView
-            onOpen={(connection) => {
-              setFocusId(connection.id);
-              setConnectionsOpen(true);
-              setSection("connections");
-            }}
-            onOpenScript={(script) => {
-              if (!script.connectionId) {
-                pushToast("error", "A conexão desta consulta não está mais salva.");
-                return;
-              }
-              setPendingSql({
-                connectionId: script.connectionId,
-                sql: script.sql,
-                token: Date.now(),
-                scriptId: script.id,
-                scriptName: script.name,
-                favorite: true,
-                database: script.database,
-                filePath: script.filePath,
-                groupId: script.groupId,
-              });
-              setConnectionsOpen(true);
-              setSection("connections");
-            }}
-          />
-        ) : section === "scripts" ? (
-          <ScriptsView
-            onOpen={(script) => {
-              if (!script.connectionId) {
-                pushToast("error", "A conexão deste script não está mais salva.");
-                return;
-              }
-              setPendingSql({
-                connectionId: script.connectionId,
-                sql: script.sql,
-                token: Date.now(),
-                scriptId: script.id,
-                scriptName: script.name,
-                favorite: script.favorite,
-                database: script.database,
-                filePath: script.filePath,
-                groupId: script.groupId,
-              });
-              setConnectionsOpen(true);
-              setSection("connections");
-            }}
-          />
-        ) : section === "settings" ? (
-          <SettingsView
-            settings={settings}
-            updates={updates}
-            onChange={(next) => {
-              setSettings(next);
-              widthRef.current = next.sidebarWidth;
-              applyTheme(next.theme);
-            }}
-          />
-        ) : null}
       </main>
       <footer className="statusbar">
         <span>GideonDB</span>
@@ -550,7 +539,7 @@ function Shell() {
             {updateStatus(updates.state)}
           </button>
         ) : updates.state.phase === "install-error" ? (
-          <button type="button" className="statusbar-update" onClick={() => setSection("settings")}>
+          <button type="button" className="statusbar-update" onClick={() => showSidebar("settings", true)}>
             Falha na atualização
           </button>
         ) : updates.state.phase === "downloading" || updates.state.phase === "installing" ? (

@@ -2,6 +2,7 @@ import type { QueryHistoryEntry } from "@gideondb/contracts";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { api, errorMessage } from "../../app/api";
+import { formatDuration } from "../../shared/duration";
 import { Button, Dialog } from "../../shared/ui";
 
 const STATUS_LABEL = {
@@ -92,7 +93,7 @@ export function HistoryView({
                 <span className="history-meta">
                   {stamp}
                   {" · "}
-                  {entry.durationMs === null ? "sem tempo" : `${entry.durationMs} ms`}
+                  {entry.durationMs === null ? "sem tempo" : formatDuration(entry.durationMs)}
                   {" · "}
                   {entry.rowCount === null ? "sem contagem" : `${entry.rowCount} linhas`}
                 </span>

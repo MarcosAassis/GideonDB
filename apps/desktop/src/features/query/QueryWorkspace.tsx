@@ -6,6 +6,7 @@ import { api, errorMessage } from "../../app/api";
 import type { QueryMenuCommand, QueryMenuState } from "../../app/menuCommands";
 import { formatCombo } from "../../app/keybindings";
 import { WelcomeHome } from "./WelcomeHome";
+import { formatDuration } from "../../shared/duration";
 import { Banner, Button, Dialog, Field } from "../../shared/ui";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { bytesToBase64, exportFileName, RESULT_FORMATS, resultToCsv, resultToJson, resultToMarkdown, resultToXlsx, resultToXml, type ResultData, type ResultFormat } from "./exportResult";
@@ -84,10 +85,11 @@ function describeRun(pages: QueryPage[], loading: boolean): string {
   const visible = visiblePage(pages);
   if (!visible) return "Executando…";
   const count = visible.rows.length.toLocaleString("pt-BR");
+  const noun = visible.rows.length === 1 ? "linha" : "linhas";
   const sets = pages.filter((item) => item.columns.length > 0).length;
   const prefix = sets > 1 ? `${sets} resultados · ` : "";
-  if (loading || !visible.done) return `${prefix}${count} linhas carregadas…`;
-  return `${prefix}${visible.command} · ${count} linhas · ${visible.durationMs} ms`;
+  if (loading || !visible.done) return `${prefix}${count} ${noun === "linha" ? "linha carregada" : "linhas carregadas"}…`;
+  return `${prefix}${visible.command} · ${count} ${noun} · ${formatDuration(visible.durationMs)}`;
 }
 
 function stackedSetHeight(rows: number): number {
@@ -99,7 +101,7 @@ function formatMessage(page: QueryPage): string {
   const count = page.done ? page.rowCount ?? page.fetched : page.fetched;
   const noun = count === 1 ? "linha" : "linhas";
   const progress = page.done ? "" : count === 1 ? " carregada" : " carregadas";
-  return `${page.command} · ${page.durationMs} ms · ${count.toLocaleString("pt-BR")} ${noun}${progress}`;
+  return `${page.command} · ${formatDuration(page.durationMs)} · ${count.toLocaleString("pt-BR")} ${noun}${progress}`;
 }
 const EDITOR_MIN = 120;
 const EDITOR_KEY = "gideondb-editor-height";
@@ -748,7 +750,6 @@ export function QueryWorkspace({
   const page = active?.page ?? null;
   const columnPages = (active?.pages ?? []).filter((item) => item.columns.length > 0);
   const maximizedId = columnPages.some((item) => item.queryId === active?.maximizedQueryId) ? active?.maximizedQueryId ?? null : null;
-  const footerPage = columnPages.find((item) => item.queryId === maximizedId) ?? page;
   const canSave = Boolean(tabConnection && active && active.sql.trim() !== "" && !active.running && !savingScript);
   const canClose = Boolean(active && !active.running);
   const canExport = Boolean(page?.columns.length);
@@ -1030,11 +1031,11 @@ export function QueryWorkspace({
                   />
                 </div>
               ) : (
-                <p key={item.queryId} className="query-empty result-set-note">{item.command} concluído em {item.durationMs} ms.</p>
+                <p key={item.queryId} className="query-empty result-set-note">{item.command} concluído em {formatDuration(item.durationMs)}.</p>
               ))}
             </div>
           ) : page && page.columns.length > 0 ? <ResultGrid page={page} onExport={exportResult} /> : null}
-          {columnPages.length <= 1 && page && page.columns.length === 0 ? <p className="query-empty">{page.command} concluído em {page.durationMs} ms.</p> : null}
+          {columnPages.length <= 1 && page && page.columns.length === 0 ? <p className="query-empty">{page.command} concluído em {formatDuration(page.durationMs)}.</p> : null}
           {!page && !active?.error ? <p className="query-empty">O resultado da aba aparece aqui. Arraste a divisória para aumentar ou diminuir.</p> : null}
         </div>
         <div className="query-result-messages" role="tabpanel" id={`${resultId}-panel-messages`} aria-labelledby={`${resultId}-tab-messages`} tabIndex={0} hidden={resultView !== "messages"}>
@@ -1134,15 +1135,6 @@ export function QueryWorkspace({
             ))}
           </div>
         </Dialog>
-      ) : null}
-      {resultsOpen && resultView === "results" && footerPage && footerPage.columns.length > 0 ? (
-        <footer className="query-pager">
-          <span>
-            {columnPages.length > 1 && !maximizedId
-              ? columnPages.map((item, index) => `${index + 1} · ${item.command} · ${item.rows.length.toLocaleString("pt-BR")} ${item.done ? "linhas" : "linhas carregadas"}`).join(" · ")
-              : `${footerPage.command} · ${footerPage.durationMs} ms · ${footerPage.rows.length.toLocaleString("pt-BR")} ${footerPage.done ? "linhas" : "linhas carregadas"}`}
-          </span>
-        </footer>
       ) : null}
       {workspaceMenu ? createPortal(
         <div

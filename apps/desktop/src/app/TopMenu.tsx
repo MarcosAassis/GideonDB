@@ -83,12 +83,27 @@ export function TopMenu({
   }
 
   function onDragRegion(event: ReactMouseEvent<HTMLElement>) {
-    if (event.button !== 0 || event.target !== event.currentTarget) return;
-    if (event.detail === 2) {
+    if (event.button !== 0) return;
+    const target = event.target;
+    if (!(target instanceof Element) || target.closest("button, input, a, [role='menu']")) return;
+    if (event.detail >= 2) {
       toggleWindowMaximize();
       return;
     }
-    startWindowDrag();
+    const startX = event.screenX;
+    const startY = event.screenY;
+    const onMove = (move: MouseEvent) => {
+      if (Math.abs(move.screenX - startX) < 4 && Math.abs(move.screenY - startY) < 4) return;
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+      startWindowDrag();
+    };
+    const onUp = () => {
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+    };
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
   }
 
   function onMenuKeys(event: KeyboardEvent, key: MenuId) {
@@ -121,8 +136,8 @@ export function TopMenu({
   }
 
   return (
-    <header className="top-menu" ref={header} data-tauri-drag-region onMouseDown={onDragRegion}>
-      <div className="top-brand" data-tauri-drag-region onMouseDown={onDragRegion} title="GideonDB">
+    <header className="top-menu" ref={header} onMouseDown={onDragRegion}>
+      <div className="top-brand" title="GideonDB">
         <img className="top-mark" src={markUrl} width={16} height={16} alt="" draggable={false} />
       </div>
       <nav className="top-menu-items" aria-label="Menu do aplicativo">
@@ -146,7 +161,7 @@ export function TopMenu({
           </div>
         ))}
       </nav>
-      <div className="top-search" data-tauri-drag-region onMouseDown={onDragRegion}>
+      <div className="top-search">
         <button type="button" className="top-search-trigger" aria-expanded={paletteOpen} aria-keyshortcuts="Control+Shift+P"
           title="Pesquisar comandos (Ctrl+Shift+P)" ref={search} onClick={() => { setMenu(null); onPalette(!paletteOpen); }}>
           <Search size={13} aria-hidden="true" />

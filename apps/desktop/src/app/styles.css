@@ -1370,17 +1370,23 @@ button:disabled { cursor: not-allowed; }
 }
 .result-column-filter-actions button:is(:hover, :focus-visible) { outline: none; filter: brightness(1.05); }
 .cell-null { color: var(--text-faint); font-style: italic; }
-.query-pager {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 12px;
-  padding: 3px 8px;
-  border-top: 1px solid var(--line);
-  color: var(--text-muted);
-  font-size: 12px;
-}
 .history-view { width: 100%; min-width: 0; max-width: none; padding: 28px 32px 40px; box-sizing: border-box; }
+.panel-body .settings,
+.panel-body .history-view {
+  max-width: none;
+  padding: 10px 12px 16px;
+}
+.panel-body .pane-head {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.panel-body .pane-head h1,
+.panel-body .settings h1 { font-size: 16px; }
+.panel-body .lede { margin: 4px 0 0; font-size: 12px; }
+.panel-body .history-row .btn,
+.panel-body .history-toggle { margin-left: 0; }
 .history-list { list-style: none; margin: 16px 0 0; padding: 0; display: grid; gap: 10px; min-width: 0; }
 .history-list li {
   min-width: 0;

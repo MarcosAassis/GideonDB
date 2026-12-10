@@ -32,16 +32,13 @@ export function WhatsNew({
         <h2>Novidades da versão {version}</h2>
         <ul className="news-list">
           <li>
-            O editor executa várias instruções do mesmo arquivo, empilha os resultados e deixa maximizar uma grade. Dá para abrir e salvar arquivos SQL de qualquer pasta.
+            O tempo da consulta aparece uma vez, na barra de status, em segundos.
           </li>
           <li>
-            Consultas de outras pastas podem ser favoritadas. Você cria grupos, como Oracle ou SQL, e organiza os favoritos.
+            Um duplo clique na barra superior maximiza a janela.
           </li>
           <li>
-            Ctrl+N abre uma nova consulta. Os atalhos podem ser trocados em Configurar atalhos de teclado, na paleta de comandos.
-          </li>
-          <li>
-            Com todas as abas fechadas, a área mostra a marca do GideonDB e os atalhos para comandos, arquivo, pasta e recentes.
+            Histórico, favoritos, scripts e configurações abrem no painel lateral. A consulta continua na área principal.
           </li>
         </ul>
         <label className="check-row">
