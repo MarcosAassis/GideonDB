@@ -1,6 +1,6 @@
 # Melhorias do GideonDB
 
-Checklist atualizado em dezembro de 2026. Caixas marcadas indicam código implementado ou comportamento já existente e confirmado. A validação com uma instância descartável de SQL Server está separada da implementação do teste.
+Checklist atualizado em dezembro de 2026 para a versão 1.0.1. Caixas marcadas indicam código implementado ou comportamento já existente e confirmado. A validação com uma instância descartável de SQL Server está separada da implementação do teste.
 
 ## 1. Resultado e sessões
 - [x] Entregar a primeira página do SQL Server antes de receber o resultado completo. O driver executa o SQL diretamente, pausa a leitura no fim de cada página e retoma quando o cliente pede a seguinte. Não há limite total de 1000 linhas.
@@ -44,4 +44,16 @@ A confirmação ajuda a evitar cliques acidentais; não é controle de permissõ
 - [ ] Gerar ou comparar automaticamente os contratos JSON do Rust e TypeScript, e sinalizar em modo dev quando um host antigo ainda estiver em execução.
 
 ## 7. Integração com assistentes de IA
-- [ ] Criar um servidor MCP local para expor metadados de conexões autorizadas e ajudar a montar consultas no editor, sem executar SQL ou compartilhar credenciais na primeira versão.
+- [x] Criar um servidor MCP local para metadados e consulta somente leitura das conexões autorizadas, com o resultado inteiro, sem gravação e sem compartilhar credenciais.
+- [x] Mostrar se o GideonDB já está registrado no Cursor, VS Code, Claude e Windsurf, e permitir atualizar ou remover só esse registro.
+
+## 8. Versão 1.0.1
+- [x] Executar várias instruções do mesmo arquivo, ou só a seleção, e mostrar os resultados empilhados, com botão para maximizar uma grade.
+- [x] Abrir um arquivo `.sql` de qualquer pasta e, ao salvar, escolher a pasta em que o arquivo será gravado.
+- [x] Favoritar consultas abertas de outras pastas e organizar favoritos em grupos criados pelo usuário.
+- [x] No filtro da coluna, a pesquisa marca somente os valores que coincidem.
+- [x] Permitir fechar todas as abas. Sem consulta aberta, a área mostra a marca translúcida do GideonDB e os atalhos de comandos, arquivo, pasta e recentes.
+- [x] `Ctrl+N` abre uma nova consulta. A paleta inclui **Configurar atalhos de teclado** para gravar combinações neste computador.
+- [x] O botão direito na consulta abre o menu do editor. Na área vazia, abre nova consulta, arquivo de texto ou arquivo SQL.
+- [x] Atalhos do editor para cursores adicionais (`Shift+Alt+Seta`), salto de palavra (`Ctrl+Seta`) e comentário de linha (`Ctrl+K Ctrl+C` / `Ctrl+K Ctrl+U`).
+- [ ] Formatar SQL, ir para definição e dividir o editor. Os itens aparecem no menu e ficam desativados.

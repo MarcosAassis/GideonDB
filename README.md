@@ -1,16 +1,18 @@
 # GideonDB
 
-Cliente SQL desktop para Windows, com suporte a **PostgreSQL, Oracle Database, Microsoft SQL Server e MySQL**. Gerencie conexões, explore o catálogo e execute consultas no mesmo editor, com histórico e scripts salvos localmente.
+Cliente SQL desktop para Windows, versão 1.0.1, com suporte a **PostgreSQL, Oracle Database, Microsoft SQL Server e MySQL**. Gerencie conexões, explore o catálogo e execute consultas no mesmo editor, com histórico e scripts salvos localmente.
 
 ## Funcionalidades
 
 - **Conexões:** cadastro, teste, grupos, favoritos e navegação por schemas e tabelas. No SQL Server, a árvore também lista os bancos disponíveis.
-- **Editor SQL:** abas com conexão própria e seleção de banco no SQL Server. Autocomplete de palavras por dialeto, tabelas do catálogo e colunas sob demanda para referências qualificadas e aliases simples.
-- **Execução:** uma instrução por vez, com cancelamento e confirmação para operações que podem alterar dados. Clicar numa tabela prepara um `SELECT` no editor sem executá-lo.
-- **Resultados:** grade virtualizada com abas de resultados e mensagens. Clique em `#` ou use `Ctrl+A` na grade para selecionar todas as linhas carregadas que passam pelo filtro. O menu do botão direito permite copiar com ou sem cabeçalhos e exportar a grade para CSV, Excel, JSON, Markdown ou XML.
-- **Histórico e scripts:** registre consultas, favorite scripts e reabra consultas do SQL Server no banco salvo, quando registrado.
-- **Atalhos e visual:** `F5` executa, `Ctrl+Espaço` abre sugestões e `Ctrl+R` alterna a grade. A divisória entre editor e resultados é redimensionável. Temas claro, escuro e do sistema.
-- **Menu superior:** Arquivo, Editar, Ver e Ajuda reúnem os comandos do aplicativo em português. Use `Ctrl+Shift+P` para pesquisar ações pelo nome e `Ctrl+S` para salvar o script da aba atual.
+- **Editor SQL:** abas com conexão própria e seleção de banco no SQL Server. Dá para fechar todas as abas. Autocomplete de palavras por dialeto, tabelas do catálogo e colunas sob demanda para referências qualificadas e aliases simples. `Shift+Alt+Seta` adiciona cursores, `Ctrl+Seta` pula palavras e `Ctrl+K Ctrl+C` / `Ctrl+K Ctrl+U` comenta e descomenta.
+- **Arquivos:** abra um `.sql` de qualquer pasta e, ao salvar, escolha também a pasta do arquivo. Com nenhuma consulta aberta, a área mostra a marca do GideonDB e os atalhos para comandos, arquivo, pasta e recentes.
+- **Execução:** o editor separa e executa várias instruções do mesmo arquivo, ou só o trecho selecionado, com cancelamento e confirmação para operações que podem alterar dados. Clicar numa tabela prepara um `SELECT` no editor sem executá-lo.
+- **Resultados:** grade virtualizada. Várias consultas aparecem empilhadas e cada grade pode ser maximizada. O filtro da coluna pesquisa valores e marca só os que coincidem. Clique em `#` ou use `Ctrl+A` na grade para selecionar todas as linhas carregadas que passam pelo filtro. O menu do botão direito copia com ou sem cabeçalhos e exporta a grade para CSV, Excel, JSON, Markdown ou XML.
+- **Histórico, scripts e favoritos:** registre consultas, favorite scripts — inclusive os abertos de outra pasta — e organize os favoritos em grupos criados por você. Reabra consultas do SQL Server no banco salvo, quando registrado.
+- **Atalhos e visual:** `Ctrl+N` abre uma nova consulta, `F5` executa, `Ctrl+Espaço` abre sugestões e `Ctrl+R` alterna a grade. Os atalhos podem ser trocados em **Configurar atalhos de teclado**, na paleta de comandos. A divisória entre editor e resultados é redimensionável. Temas claro, escuro e do sistema.
+- **Menu superior:** Arquivo, Editar, Ver e Ajuda reúnem os comandos do aplicativo em português. Use `Ctrl+Shift+P` para pesquisar ações pelo nome e `Ctrl+S` para salvar o script da aba atual. O botão direito na consulta abre o menu do editor.
+- **Agente:** em Configurações, seção Agente, marque as conexões liberadas e adicione o GideonDB ao Cursor, VS Code, Claude ou Windsurf. O servidor local lista schemas, tabelas e colunas e executa uma consulta de leitura por vez. INSERT, UPDATE, DELETE e outros comandos de gravação são recusados. Senha, host e usuário não são enviados ao agente.
 - **Atualizações:** o instalador de release verifica novas versões em segundo plano ao abrir. Você também pode verificar em **Configurações → Atualizações**. O app só instala depois da sua confirmação.
 
 ## Instalação no Windows
@@ -77,9 +79,8 @@ No Windows, conexões, histórico e scripts ficam em `%APPDATA%\com.gideondb.des
 
 ## O que pode vir a seguir
 
-- **MCP para assistentes de IA:** disponibilizar um servidor local pelo *Model Context Protocol* para listar schemas, tabelas e colunas de uma conexão autorizada e ajudar a escrever ou revisar SQL. A primeira versão pode trabalhar só com metadados e rascunhos no editor, sem executar consultas nem compartilhar credenciais. Uma etapa posterior pode oferecer consultas somente leitura com acesso explícito às conexões escolhidas e limite de retorno. O MCP ainda não faz parte da versão atual.
-- **Editor e grade:** restaurar abas não salvas, ampliar sugestões para CTEs e subconsultas, selecionar intervalos de células, redimensionar e ordenar colunas.
+- **Editor e grade:** restaurar abas não salvas, ampliar sugestões para CTEs e subconsultas, selecionar intervalos de células e redimensionar colunas. Formatar SQL e dividir o editor ainda não estão disponíveis.
 - **Resultados grandes:** reduzir o uso de memória e exportar por fluxo.
-- **Distribuição:** validar ARM64, assinar o instalador e automatizar a publicação de releases e os testes com bancos descartáveis.
+- **Distribuição:** validar ARM64, assinar o instalador com Authenticode e automatizar a publicação de releases e os testes com bancos descartáveis.
 
 O [checklist de melhorias](MELHORIAS.md) detalha o que já foi feito e o que está pendente.
