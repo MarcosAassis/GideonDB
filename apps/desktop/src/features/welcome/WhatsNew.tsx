@@ -32,16 +32,7 @@ export function WhatsNew({
         <h2>Novidades da versão {version}</h2>
         <ul className="news-list">
           <li>
-            O tempo da consulta corre abaixo da grade enquanto ela executa e continua visível ao terminar, em segundos.
-          </li>
-          <li>
-            A paleta de comandos e a configuração de atalhos mostram os atalhos da execução, do editor e da grade.
-          </li>
-          <li>
-            As abas abertas voltam ao reabrir o aplicativo, com o SQL que ainda estava nelas.
-          </li>
-          <li>
-            O autocomplete sugere colunas da tabela em uso, mesmo sem qualificador, inclusive as de CTEs e subconsultas.
+            A atualização encerra o Node desta instalação antes de substituir os arquivos, para não parar com arquivo em uso.
           </li>
         </ul>
         <label className="check-row">

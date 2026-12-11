@@ -195,6 +195,10 @@ impl DriverHost {
                 command.get_program().to_string_lossy()
             ))
         })?;
+        // O atualizador chama process::exit e pula o Drop que mataria este filho.
+        // O job encerra o host quando o processo do GideonDB some, soltando os .node.
+        #[cfg(windows)]
+        bind_driver_host_to_job(&child);
         let (Some(stdin), Some(stdout), Some(stderr)) =
             (child.stdin.take(), child.stdout.take(), child.stderr.take())
         else {
@@ -387,6 +391,132 @@ fn spawn_stderr(stderr: std::process::ChildStderr) -> std::io::Result<()> {
         }
     })?;
     Ok(())
+}
+
+/// Vincula o host a um job que morre junto com o GideonDB.
+/// `std::process::exit`, usado pelo atualizador, não executa `Drop`.
+#[cfg(all(windows, target_pointer_width = "64"))]
+fn bind_driver_host_to_job(child: &Child) {
+    use std::os::windows::io::AsRawHandle;
+    use std::sync::OnceLock;
+
+    static JOB: OnceLock<isize> = OnceLock::new();
+    let job = *JOB.get_or_init(|| create_kill_on_close_job().unwrap_or(0));
+    if job == 0 {
+        return;
+    }
+    let assigned = unsafe { assign_process_to_job(job as *mut _, child.as_raw_handle() as *mut _) };
+    if !assigned {
+        tracing::warn!("não foi possível vincular o host de drivers ao encerramento do aplicativo");
+    }
+}
+
+#[cfg(all(windows, not(target_pointer_width = "64")))]
+fn bind_driver_host_to_job(_child: &Child) {}
+
+#[cfg(all(windows, target_pointer_width = "64"))]
+fn create_kill_on_close_job() -> Option<isize> {
+    const JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE: u32 = 0x0000_2000;
+    // A flag de encerrar ao fechar o handle só é aceita na estrutura estendida.
+    const JOB_OBJECT_EXTENDED_LIMIT_INFORMATION: u32 = 9;
+
+    #[repr(C)]
+    struct BasicLimit {
+        per_process_user_time_limit: i64,
+        per_job_user_time_limit: i64,
+        limit_flags: u32,
+        _pad0: u32,
+        minimum_working_set_size: usize,
+        maximum_working_set_size: usize,
+        active_process_limit: u32,
+        _pad1: u32,
+        affinity: usize,
+        priority_class: u32,
+        scheduling_class: u32,
+    }
+
+    #[repr(C)]
+    struct ExtendedLimit {
+        basic: BasicLimit,
+        read_operation_count: u64,
+        write_operation_count: u64,
+        other_operation_count: u64,
+        read_transfer_count: u64,
+        write_transfer_count: u64,
+        other_transfer_count: u64,
+        process_memory_limit: usize,
+        job_memory_limit: usize,
+        peak_process_memory_used: usize,
+        peak_job_memory_used: usize,
+    }
+
+    const _: () = assert!(std::mem::offset_of!(BasicLimit, limit_flags) == 16);
+    const _: () = assert!(std::mem::size_of::<BasicLimit>() == 64);
+    const _: () = assert!(std::mem::size_of::<ExtendedLimit>() == 144);
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn CreateJobObjectW(attrs: *mut core::ffi::c_void, name: *const u16) -> *mut core::ffi::c_void;
+        fn SetInformationJobObject(
+            job: *mut core::ffi::c_void,
+            class: u32,
+            info: *const core::ffi::c_void,
+            len: u32,
+        ) -> i32;
+        fn CloseHandle(handle: *mut core::ffi::c_void) -> i32;
+    }
+
+    unsafe {
+        let job = CreateJobObjectW(std::ptr::null_mut(), std::ptr::null());
+        if job.is_null() {
+            return None;
+        }
+        let info = ExtendedLimit {
+            basic: BasicLimit {
+                per_process_user_time_limit: 0,
+                per_job_user_time_limit: 0,
+                limit_flags: JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+                _pad0: 0,
+                minimum_working_set_size: 0,
+                maximum_working_set_size: 0,
+                active_process_limit: 0,
+                _pad1: 0,
+                affinity: 0,
+                priority_class: 0,
+                scheduling_class: 0,
+            },
+            read_operation_count: 0,
+            write_operation_count: 0,
+            other_operation_count: 0,
+            read_transfer_count: 0,
+            write_transfer_count: 0,
+            other_transfer_count: 0,
+            process_memory_limit: 0,
+            job_memory_limit: 0,
+            peak_process_memory_used: 0,
+            peak_job_memory_used: 0,
+        };
+        let ok = SetInformationJobObject(
+            job,
+            JOB_OBJECT_EXTENDED_LIMIT_INFORMATION,
+            &info as *const ExtendedLimit as *const _,
+            std::mem::size_of::<ExtendedLimit>() as u32,
+        );
+        if ok == 0 {
+            CloseHandle(job);
+            return None;
+        }
+        Some(job as isize)
+    }
+}
+
+#[cfg(all(windows, target_pointer_width = "64"))]
+unsafe fn assign_process_to_job(job: *mut core::ffi::c_void, process: *mut core::ffi::c_void) -> bool {
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn AssignProcessToJobObject(job: *mut core::ffi::c_void, process: *mut core::ffi::c_void) -> i32;
+    }
+    unsafe { AssignProcessToJobObject(job, process) != 0 }
 }
 
 #[cfg(test)]
@@ -630,6 +760,39 @@ mod tests {
                 json!({"id": id, "ok": true, "result": method})
             };
             println!("{reply}");
+        }
+    }
+
+    #[cfg(all(windows, target_pointer_width = "64"))]
+    #[test]
+    fn closing_the_job_stops_the_driver_host_child() {
+        use std::os::windows::io::AsRawHandle;
+
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn CloseHandle(handle: *mut core::ffi::c_void) -> i32;
+        }
+
+        let mut child = Command::new("powershell")
+            .args(["-NoProfile", "-Command", "Start-Sleep -Seconds 30"])
+            .spawn()
+            .unwrap();
+        let job = create_kill_on_close_job().expect("job do host");
+        let assigned = unsafe { assign_process_to_job(job as *mut _, child.as_raw_handle() as *mut _) };
+        assert!(assigned, "o processo de teste não entrou no job");
+        unsafe { CloseHandle(job as *mut _) };
+
+        let started = std::time::Instant::now();
+        loop {
+            if child.try_wait().unwrap().is_some() {
+                return;
+            }
+            if started.elapsed() > Duration::from_secs(5) {
+                let _ = child.kill();
+                let _ = child.wait();
+                panic!("o filho continuou depois que o job fechou");
+            }
+            thread::sleep(Duration::from_millis(50));
         }
     }
 }

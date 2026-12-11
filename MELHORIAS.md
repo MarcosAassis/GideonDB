@@ -76,5 +76,8 @@ A confirmação ajuda a evitar cliques acidentais; não é controle de permissõ
 - [x] Restaurar as abas abertas ao reabrir o aplicativo, com o SQL, a conexão e o banco. O resultado da grade não é guardado.
 - [x] Sugerir colunas da tabela em uso sem qualificador, inclusive as expostas por CTEs e subconsultas.
 
-## 13. Consulta entre conexões
+## 13. Atualização no Windows
+- [x] Encerrar o Node desta instalação antes de substituir os arquivos. A atualização fechava só o `GideonDB.exe` e o host continuava com `koffi.node` e os outros módulos nativos abertos. Outros `node.exe` da máquina não são encerrados.
+
+## 14. Consulta entre conexões
 - [ ] Fazer join somente leitura entre conexões já abertas, por exemplo SQL Server com Oracle. Cada trecho roda no próprio motor e o GideonDB junta as linhas em memória, por igualdade de chave. Filtros ficam dentro de cada trecho. Sem transação única, sem índice cruzado e sem gravar de um banco no outro.

@@ -74,7 +74,7 @@ export function useAppUpdate(enabled = import.meta.env.PROD && isTauri() && /Win
       let total: number | undefined;
       let received = 0;
       setState({ phase: "downloading", version, percent: null });
-      // O instalador NSIS é iniciado pelo Tauri após verificar a assinatura e fecha o app.
+      // O instalador NSIS verifica a assinatura, fecha o app e o Node desta instalação, e substitui os arquivos.
       await update.downloadAndInstall((event) => {
         if (!mounted.current) return;
         if (event.event === "Started") {

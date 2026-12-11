@@ -13,7 +13,7 @@ Cliente SQL desktop para Windows, versão 1.0.5, com suporte a **PostgreSQL, Ora
 - **Atalhos e visual:** `Ctrl+N` abre uma nova consulta, `F5` e `Ctrl+Enter` executam, `Ctrl+Espaço` abre sugestões e `Ctrl+R` alterna a grade. A paleta de comandos e **Configurar atalhos de teclado** listam os atalhos da execução, do editor e da grade. Os comandos do aplicativo podem ser trocados; executar, o editor e a grade continuam com a combinação original. A divisória entre editor e resultados é redimensionável. Temas claro, escuro e do sistema.
 - **Menu superior:** Arquivo, Editar, Ver e Ajuda reúnem os comandos do aplicativo em português. Use `Ctrl+Shift+P` para pesquisar ações pelo nome e `Ctrl+S` para salvar o script da aba atual. O botão direito na consulta abre o menu do editor. Um duplo clique na barra superior maximiza a janela.
 - **Agente:** em Configurações, seção Agente, marque as conexões liberadas e adicione o GideonDB ao Cursor, VS Code, Claude ou Windsurf. O servidor local lista schemas, tabelas e colunas e executa uma consulta de leitura por vez. INSERT, UPDATE, DELETE e outros comandos de gravação são recusados. Senha, host e usuário não são enviados ao agente.
-- **Atualizações:** o instalador de release verifica novas versões em segundo plano ao abrir. Você também pode verificar em **Configurações → Atualizações**. O app só instala depois da sua confirmação.
+- **Atualizações:** o instalador de release verifica novas versões em segundo plano ao abrir. Você também pode verificar em **Configurações → Atualizações**. O app só instala depois da sua confirmação. Antes de substituir os arquivos, o instalador encerra o GideonDB e o Node desta instalação, para a cópia não parar com arquivo em uso.
 
 ## Instalação no Windows
 
