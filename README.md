@@ -1,6 +1,6 @@
 # GideonDB
 
-Cliente SQL desktop para Windows, versão 1.0.6, com suporte a **PostgreSQL, Oracle Database, Microsoft SQL Server e MySQL**. Gerencie conexões, explore o catálogo e execute consultas no mesmo editor, com histórico e scripts salvos localmente.
+Cliente SQL desktop para Windows, versão 1.0.7, com suporte a **PostgreSQL, Oracle Database, Microsoft SQL Server e MySQL**. Gerencie conexões, explore o catálogo e execute consultas no mesmo editor, com histórico e scripts salvos localmente.
 
 ## Funcionalidades
 

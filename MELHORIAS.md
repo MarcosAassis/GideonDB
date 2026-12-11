@@ -1,6 +1,6 @@
 # Melhorias do GideonDB
 
-Checklist atualizado em dezembro de 2026 para a versão 1.0.6. Caixas marcadas indicam código implementado ou comportamento já existente e confirmado. A validação com uma instância descartável de SQL Server está separada da implementação do teste.
+Checklist atualizado em dezembro de 2026 para a versão 1.0.7. Caixas marcadas indicam código implementado ou comportamento já existente e confirmado. A validação com uma instância descartável de SQL Server está separada da implementação do teste.
 
 ## 1. Resultado e sessões
 - [x] Entregar a primeira página do SQL Server antes de receber o resultado completo. O driver executa o SQL diretamente, pausa a leitura no fim de cada página e retoma quando o cliente pede a seguinte. Não há limite total de 1000 linhas.
@@ -80,11 +80,14 @@ A confirmação ajuda a evitar cliques acidentais; não é controle de permissõ
 ## 13. Versão 1.0.6
 - [x] Encerrar o Node desta instalação antes de substituir os arquivos. A atualização fechava só o `GideonDB.exe` e o host continuava com `koffi.node` e os outros módulos nativos abertos. Outros `node.exe` da máquina não são encerrados.
 
-## 14. Consulta entre conexões
+## 14. Versão 1.0.7
+- [x] Selecionar células em bloco, para o lado e para baixo, arrastando ou com Shift. Copiar, copiar com cabeçalhos e copiar os cabeçalhos usam só esse bloco.
+
+## 15. Consulta entre conexões
 - [ ] Fazer join somente leitura entre conexões já abertas, por exemplo SQL Server com Oracle. Cada trecho roda no próprio motor e o GideonDB junta as linhas em memória, por igualdade de chave. Filtros ficam dentro de cada trecho. Sem transação única, sem índice cruzado e sem gravar de um banco no outro.
 
-## 15. Extensão para o Cursor e o VS Code
+## 16. Extensão para o Cursor e o VS Code
 - [ ] Publicar uma extensão única, em `.vsix`, para o Cursor e o VS Code. O painel mostra as conexões e o catálogo já cadastrados, executa SQL e mostra a grade. Reaproveita o SQLite, o cofre de senhas e o host de drivers. O servidor MCP do agente continua só para consulta de leitura.
 
-## 16. Grupos de favoritos
+## 17. Grupos de favoritos
 - [ ] Organizar a consulta favorita no grupo arrastando-a ou selecionando-a, sem o combo que hoje fica em cada item.
