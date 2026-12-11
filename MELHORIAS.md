@@ -1,6 +1,6 @@
 # Melhorias do GideonDB
 
-Checklist atualizado em dezembro de 2026 para a versão 1.0.5. Caixas marcadas indicam código implementado ou comportamento já existente e confirmado. A validação com uma instância descartável de SQL Server está separada da implementação do teste.
+Checklist atualizado em dezembro de 2026 para a versão 1.0.6. Caixas marcadas indicam código implementado ou comportamento já existente e confirmado. A validação com uma instância descartável de SQL Server está separada da implementação do teste.
 
 ## 1. Resultado e sessões
 - [x] Entregar a primeira página do SQL Server antes de receber o resultado completo. O driver executa o SQL diretamente, pausa a leitura no fim de cada página e retoma quando o cliente pede a seguinte. Não há limite total de 1000 linhas.
@@ -76,7 +76,7 @@ A confirmação ajuda a evitar cliques acidentais; não é controle de permissõ
 - [x] Restaurar as abas abertas ao reabrir o aplicativo, com o SQL, a conexão e o banco. O resultado da grade não é guardado.
 - [x] Sugerir colunas da tabela em uso sem qualificador, inclusive as expostas por CTEs e subconsultas.
 
-## 13. Atualização no Windows
+## 13. Versão 1.0.6
 - [x] Encerrar o Node desta instalação antes de substituir os arquivos. A atualização fechava só o `GideonDB.exe` e o host continuava com `koffi.node` e os outros módulos nativos abertos. Outros `node.exe` da máquina não são encerrados.
 
 ## 14. Consulta entre conexões
