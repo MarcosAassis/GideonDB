@@ -31,7 +31,8 @@ A confirmação ajuda a evitar cliques acidentais; não é controle de permissõ
 - [x] Copiar célula por teclado ou menu de contexto e filtrar localmente as linhas carregadas, sem reexecutar SQL. Preservar a virtualização e a numeração de origem.
 - [x] Mostrar na paleta de comandos e na configuração de atalhos os atalhos da execução, do editor e da grade. Executar continua em F5 e Ctrl+Enter.
 - [x] Remover a repetição do nome da conexão e do banco na barra de resultados; os seletores continuam acima do editor.
-- [ ] Selecionar células em bloco, redimensionar colunas, ordenar localmente e virtualizar colunas.
+- [x] Selecionar células em bloco, para o lado e para baixo, arrastando ou com Shift. Copiar, copiar com cabeçalhos e copiar os cabeçalhos usam só esse bloco.
+- [ ] Redimensionar colunas, ordenar localmente e virtualizar colunas.
 - [ ] Exportar em fluxo e disponibilizar valores longos completos. A exportação continua usando os dados carregados na grade, e as células preservam o limite atual de exibição.
 - [ ] Separar fluxos do `QueryWorkspace` e adicionar atalhos para comentários, formatação e foco no seletor de banco.
 

@@ -1169,7 +1169,8 @@ button:disabled { cursor: not-allowed; }
 }
 .result-grid thead .row-index { z-index: 3; }
 .result-grid tbody .row-index { z-index: 1; font-weight: 400; cursor: pointer; }
-.result-grid tr[aria-selected="true"] td { background: var(--accent-soft); }
+.result-grid tr[aria-selected="true"] td,
+.result-grid td[data-selected] { background: var(--accent-soft); }
 .result-grid tr[aria-selected="true"] .row-index, .result-grid .row-index button[aria-pressed="true"] {
   background: color-mix(in srgb, var(--accent) 24%, var(--bg-raised));
   color: var(--text);

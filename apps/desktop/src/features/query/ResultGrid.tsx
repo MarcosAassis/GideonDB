@@ -15,7 +15,8 @@ const formatIcons = { csv: TableProperties, xlsx: FileSpreadsheet, json: Braces,
 const collator = new Intl.Collator("pt-BR", { numeric: true });
 
 type Cell = { row: number; column: number };
-type Selection = "all" | { row: number } | null;
+type Block = { kind: "block"; anchor: Cell; focus: Cell };
+type Selection = "all" | { kind: "row"; row: number } | Block | null;
 type Context = { x: number; y: number; column?: number; cell?: Cell; trigger?: HTMLElement };
 type Sort = { column: number; direction: "ascending" | "descending" };
 type CopyKind = "data" | "withHeaders" | "headers";
@@ -49,6 +50,25 @@ function cellAt(target: EventTarget): Cell | null {
 function selectedTextIn(table: HTMLTableElement) {
   const selection = table.ownerDocument.getSelection();
   return selection && !selection.isCollapsed && table.contains(selection.anchorNode) ? selection : null;
+}
+
+function blockOf(value: Selection): Block | null {
+  if (value === null || value === "all" || value.kind !== "block") return null;
+  return value;
+}
+
+function rowOf(value: Selection): number | null {
+  if (value === null || value === "all" || value.kind !== "row") return null;
+  return value.row;
+}
+
+function blockBounds(block: Block) {
+  return {
+    rowStart: Math.min(block.anchor.row, block.focus.row),
+    rowEnd: Math.max(block.anchor.row, block.focus.row),
+    columnStart: Math.min(block.anchor.column, block.focus.column),
+    columnEnd: Math.max(block.anchor.column, block.focus.column),
+  };
 }
 
 function cellKey(value: string | null) {
@@ -87,6 +107,8 @@ function ResultGridView({ page, onExport, maximized = false, onToggleMaximize }:
   const menu = useRef<HTMLDivElement>(null);
   const filterSearch = useRef<HTMLInputElement>(null);
   const chordUntil = useRef(0);
+  const dragAnchor = useRef<Cell | null>(null);
+  const dragMoved = useRef(false);
   const [scrollTop, setScrollTop] = useState(0);
   const [height, setHeight] = useState(240);
   const [cursor, setCursor] = useState<Cell>({ row: 0, column: 0 });
@@ -255,6 +277,27 @@ function ResultGridView({ page, onExport, maximized = false, onToggleMaximize }:
       chooseRow(active.row);
       return;
     }
+    if (event.shiftKey && ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) {
+      event.preventDefault();
+      let { row, column } = active;
+      switch (event.key) {
+        case "ArrowUp": row -= 1; break;
+        case "ArrowDown": row += 1; break;
+        case "ArrowLeft": column -= 1; break;
+        case "ArrowRight": column += 1; break;
+        case "Home": column = 0; if (modifier) row = 0; break;
+        case "End": column = columnCount - 1; if (modifier) row = total - 1; break;
+        default: break;
+      }
+      const focus = {
+        row: Math.max(0, Math.min(row, total - 1)),
+        column: Math.max(0, Math.min(column, columnCount - 1)),
+      };
+      const anchor = blockOf(selection)?.anchor ?? active;
+      selectBlock(anchor, focus);
+      moveTo(focus);
+      return;
+    }
     let { row, column } = active;
     switch (event.key) {
       case "ArrowUp": row -= 1; break;
@@ -286,16 +329,59 @@ function ResultGridView({ page, onExport, maximized = false, onToggleMaximize }:
     moveTo({ row: Math.max(0, Math.min(row, total - 1)), column: Math.max(0, Math.min(column, columnCount - 1)) });
   }
 
+  function selectBlock(anchor: Cell, focus: Cell) {
+    table.current?.ownerDocument.getSelection()?.removeAllRanges();
+    if (anchor.row === focus.row && anchor.column === focus.column) {
+      setSelection(null);
+      setNotice("");
+      return;
+    }
+    setSelection({ kind: "block", anchor, focus });
+    const rows = Math.abs(focus.row - anchor.row) + 1;
+    const columns = Math.abs(focus.column - anchor.column) + 1;
+    setNotice(`${rows.toLocaleString("pt-BR")}×${columns.toLocaleString("pt-BR")} células selecionadas.`);
+  }
+
+  function blockColumns() {
+    const block = blockOf(selection);
+    if (!block) return page.columns.map((_, index) => index);
+    const { columnStart, columnEnd } = blockBounds(block);
+    return Array.from({ length: columnEnd - columnStart + 1 }, (_, index) => columnStart + index);
+  }
+
   function copyPayload(kind: CopyKind, cell = active) {
     const headers = page.columns.map(({ name }) => name);
-    if (kind === "headers") return { text: tsv([headers]), message: "Cabeçalhos copiados." };
-    if (selection || !cell) {
-      const rows = selection === "all" ? visibleRows() : selection
-        ? [page.rows[sourceRow(selection.row)]] : [];
+    const columns = blockColumns();
+    if (kind === "headers") {
+      return { text: tsv([columns.map((column) => headers[column])]), message: "Cabeçalhos copiados." };
+    }
+    const selectedRow = rowOf(selection);
+    if (selection === "all" || selectedRow !== null) {
+      const rows = selectedRow === null ? visibleRows() : [page.rows[sourceRow(selectedRow)]];
       if (!rows.length && kind === "data") return null;
-      const values = rows.map((row) => headers.map((_, column) => row[column] ?? "NULL"));
+      const values = rows.map((row) => columns.map((column) => row[column] ?? "NULL"));
       return { text: tsv(kind === "withHeaders" ? [headers, ...values] : values), message: "Seleção copiada." };
     }
+    const block = blockOf(selection);
+    if (block) {
+      const { rowStart, rowEnd, columnStart, columnEnd } = blockBounds(block);
+      const values: string[][] = [];
+      for (let row = rowStart; row <= rowEnd; row += 1) {
+        const source = page.rows[sourceRow(row)];
+        const line: string[] = [];
+        for (let column = columnStart; column <= columnEnd; column += 1) line.push(source[column] ?? "NULL");
+        values.push(line);
+      }
+      if (values.length === 1 && values[0].length === 1) {
+        return {
+          text: kind === "withHeaders" ? tsv([[headers[columnStart]], values[0]]) : values[0][0],
+          message: kind === "withHeaders" ? "Célula e cabeçalho copiados." : "Célula copiada.",
+        };
+      }
+      const head = headers.slice(columnStart, columnEnd + 1);
+      return { text: tsv(kind === "withHeaders" ? [head, ...values] : values), message: "Seleção copiada." };
+    }
+    if (!cell) return null;
     return {
       text: kind === "withHeaders" ? tsv([[headers[cell.column]], [cellText(cell)]]) : cellText(cell),
       message: kind === "withHeaders" ? "Célula e cabeçalho copiados." : "Célula copiada.",
@@ -412,10 +498,51 @@ function ResultGridView({ page, onExport, maximized = false, onToggleMaximize }:
 
   function chooseRow(row: number) {
     table.current?.ownerDocument.getSelection()?.removeAllRanges();
-    setSelection({ row });
+    setSelection({ kind: "row", row });
     setCursor({ row, column: 0 });
     setNotice(`Linha ${page.offset + sourceRow(row) + 1} selecionada.`);
     table.current?.focus({ preventScroll: true });
+  }
+
+  function cellInsideSelection(cell: Cell) {
+    if (selection === "all") return true;
+    const selectedRow = rowOf(selection);
+    if (selectedRow !== null) return selectedRow === cell.row;
+    const block = blockOf(selection);
+    if (!block) return false;
+    const { rowStart, rowEnd, columnStart, columnEnd } = blockBounds(block);
+    return cell.row >= rowStart && cell.row <= rowEnd && cell.column >= columnStart && cell.column <= columnEnd;
+  }
+
+  function cellFromPointer(x: number, y: number): Cell | null {
+    const node = scroller.current;
+    const head = header.current;
+    if (!node || !head || !total || !columnCount) return null;
+    const rect = node.getBoundingClientRect();
+    const yInContent = y - rect.top + node.scrollTop - head.offsetHeight;
+    const row = Math.max(0, Math.min(total - 1, Math.floor(yInContent / ROW_HEIGHT)));
+    const cells = head.rows[0]?.cells;
+    let column = 0;
+    if (cells) {
+      for (let index = 1; index < cells.length; index += 1) {
+        const bounds = cells[index].getBoundingClientRect();
+        if (x < bounds.left) break;
+        column = index - 1;
+        if (x <= bounds.right) break;
+      }
+    }
+    return { row, column: Math.max(0, Math.min(column, columnCount - 1)) };
+  }
+
+  function nudgeScroll(clientY: number) {
+    const node = scroller.current;
+    const head = header.current;
+    if (!node || !head) return;
+    const rect = node.getBoundingClientRect();
+    const edge = ROW_HEIGHT + 8;
+    if (clientY > rect.bottom - edge) node.scrollTop += ROW_HEIGHT * 3;
+    else if (clientY < rect.top + head.offsetHeight + edge) node.scrollTop -= ROW_HEIGHT * 3;
+    setScrollTop(node.scrollTop);
   }
 
   function menuItems(current: Context): (MenuItem | null)[] {
@@ -447,7 +574,7 @@ function ResultGridView({ page, onExport, maximized = false, onToggleMaximize }:
     <div className="result-grid-panel" onKeyDown={handleExportChord}>
       <span className="result-grid-instructions" role="status">{notice}</span>
       <span className="result-grid-instructions" id={`${id}-help`}>
-        Use as setas para navegar, Ctrl+A ou # para selecionar tudo, Ctrl+C para copiar e o menu da coluna para filtrar valores.
+        Use as setas para navegar. Arraste ou segure Shift para selecionar várias células. Ctrl+A ou # seleciona tudo e Ctrl+C copia a seleção.
       </span>
       <div
         className="result-scroll"
@@ -470,20 +597,48 @@ function ResultGridView({ page, onExport, maximized = false, onToggleMaximize }:
           aria-multiselectable="true"
           aria-activedescendant={active ? cellId(active) : undefined}
           onKeyDown={onGridKeyDown}
+          onPointerDown={(event) => {
+            if (event.button !== 0 || event.shiftKey) return;
+            dragAnchor.current = cellAt(event.target);
+            dragMoved.current = false;
+          }}
+          onPointerMove={(event) => {
+            const anchor = dragAnchor.current;
+            if (!anchor || (event.buttons & 1) === 0) return;
+            const cell = cellAt(event.target) ?? cellFromPointer(event.clientX, event.clientY);
+            if (!cell || (cell.row === anchor.row && cell.column === anchor.column)) return;
+            dragMoved.current = true;
+            try { event.currentTarget.setPointerCapture(event.pointerId); } catch { /* evento sintético */ }
+            selectBlock(anchor, cell);
+            setCursor(cell);
+            nudgeScroll(event.clientY);
+          }}
+          onPointerUp={() => { dragAnchor.current = null; }}
           onClick={(event) => {
             const cell = cellAt(event.target);
-            if (cell && !selectedTextIn(event.currentTarget)) {
-              setCursor(cell);
-              setSelection(null);
-              setNotice("");
+            if (!cell || selectedTextIn(event.currentTarget)) return;
+            if (dragMoved.current) {
+              dragMoved.current = false;
               event.currentTarget.focus({ preventScroll: true });
+              return;
             }
+            if (event.shiftKey) {
+              const anchor = blockOf(selection)?.anchor ?? active ?? cursor;
+              selectBlock(anchor, cell);
+              moveTo(cell);
+              event.currentTarget.focus({ preventScroll: true });
+              return;
+            }
+            setCursor(cell);
+            setSelection(null);
+            setNotice("");
+            event.currentTarget.focus({ preventScroll: true });
           }}
           onContextMenu={(event) => {
             event.preventDefault();
             event.currentTarget.ownerDocument.getSelection()?.removeAllRanges();
             const cell = cellAt(event.target) ?? undefined;
-            if (cell && selection !== "all" && selection?.row !== cell.row) {
+            if (cell && !cellInsideSelection(cell)) {
               setCursor(cell);
               setSelection(null);
             }
@@ -491,7 +646,7 @@ function ResultGridView({ page, onExport, maximized = false, onToggleMaximize }:
             setContext({ cell, x: event.clientX, y: event.clientY });
           }}
           onCopy={(event) => {
-            if (selectedTextIn(event.currentTarget)) return;
+            if (!selection && selectedTextIn(event.currentTarget)) return;
             const contents = copyPayload("data");
             if (!contents) return;
             event.preventDefault();
@@ -547,7 +702,7 @@ function ResultGridView({ page, onExport, maximized = false, onToggleMaximize }:
               const row = start + index;
               const source = sourceRow(row);
               const rowNumber = page.offset + source + 1;
-              const selected = selection === "all" || selection?.row === row;
+              const selected = selection === "all" || rowOf(selection) === row;
               return (
                 <tr key={rowNumber} aria-rowindex={row + 2} aria-selected={selected} style={{ height: ROW_HEIGHT }}>
                   <th className="row-index" scope="row" onClick={() => {
@@ -556,6 +711,7 @@ function ResultGridView({ page, onExport, maximized = false, onToggleMaximize }:
                   }}>{rowNumber}</th>
                   {page.columns.map((_, column) => {
                     const value = page.rows[source][column];
+                    const inBlock = blockOf(selection) !== null && cellInsideSelection({ row, column });
                     return (
                       <td
                         key={column}
@@ -563,6 +719,8 @@ function ResultGridView({ page, onExport, maximized = false, onToggleMaximize }:
                         id={cellId({ row, column })}
                         data-row={row}
                         data-active={active?.row === row && active.column === column ? "" : undefined}
+                        data-selected={inBlock ? "" : undefined}
+                        aria-selected={inBlock ? true : undefined}
                         data-context={context?.cell?.row === row && context.cell.column === column ? "" : undefined}
                         title={value ?? ""}
                       >

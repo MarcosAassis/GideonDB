@@ -32,7 +32,7 @@ export function WhatsNew({
         <h2>Novidades da versão {version}</h2>
         <ul className="news-list">
           <li>
-            A atualização encerra o Node desta instalação antes de substituir os arquivos, para não parar com arquivo em uso.
+            Na grade, dá para marcar várias células juntas, na horizontal e na vertical. Copiar leva só esse bloco, com ou sem cabeçalhos.
           </li>
         </ul>
         <label className="check-row">

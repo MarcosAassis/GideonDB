@@ -301,6 +301,54 @@ test("cópia acessível e filtro na grade virtualizada, sem backend", {
     assert.equal(await evaluate("rowNumbers()[0]"), 1);
   });
 
+  await t.test("bloco de células copia para o lado e para baixo, pelo teclado, pelo arraste e pelo menu", async () => {
+    await evaluate("mount('B'); mount('A'); grid().focus()");
+    await key("Home", 36, 2);
+    await key("ArrowRight", 39, 8);
+    assert.equal(await evaluate("grid().querySelectorAll('td[data-selected]').length"), 2);
+    await key("c", 67, 2);
+    await copied('"  a primeira\nlinha  "\tNULL');
+    await key("c", 67, 10);
+    await copied('repetido\trepetido\n"  a primeira\nlinha  "\tNULL');
+    await key("h", 72, 10);
+    await copied("repetido\trepetido");
+    await key("Escape", 27);
+    await key("Home", 36, 2);
+    await key("ArrowDown", 40, 8);
+    await key("c", 67, 2);
+    await copied('"  a primeira\nlinha  "\n');
+    await key("h", 72, 10);
+    await copied("repetido");
+    await key("F10", 121, 8);
+    await evaluate("choose('Copiar com cabeçalhos')");
+    await copied('repetido\n"  a primeira\nlinha  "\n');
+    await evaluate(`(() => {
+      const cells = [...grid().querySelectorAll("td")];
+      const from = cells[0].getBoundingClientRect();
+      const to = cells[3].getBoundingClientRect();
+      const fire = (type, el, x, y, buttons) => el.dispatchEvent(new PointerEvent(type, {
+        bubbles: true, cancelable: true, composed: true, pointerId: 1, pointerType: "mouse",
+        button: 0, buttons, clientX: x, clientY: y, view: window,
+      }));
+      fire("pointerdown", cells[0], from.left + 4, from.top + 4, 1);
+      fire("pointermove", cells[3], to.left + 4, to.top + 4, 1);
+      fire("pointerup", cells[3], to.left + 4, to.top + 4, 0);
+      cells[3].dispatchEvent(new MouseEvent("click", { bubbles: true, clientX: to.left + 4, clientY: to.top + 4, view: window }));
+    })()`);
+    assert.equal(await evaluate("grid().querySelectorAll('td[data-selected]').length"), 4);
+    await evaluate("grid().focus()");
+    await key("c", 67, 2);
+    await copied('"  a primeira\nlinha  "\tNULL\n\tNULL');
+    await evaluate(`(() => {
+      const cell = grid().querySelectorAll("td")[1];
+      cell.dispatchEvent(new MouseEvent("click", { bubbles: true, shiftKey: true, view: window }));
+    })()`);
+    assert.equal(await evaluate("grid().querySelectorAll('td[data-selected]').length"), 2);
+    await key("ArrowDown", 40);
+    await key("c", 67, 2);
+    await copied("NULL");
+  });
+
   await t.test("menu, atalhos e ícones exportam a grade filtrada e ordenada", async () => {
     await evaluate("mount('B'); mount('A')");
     await evaluate("openColumnFilter(1)");
