@@ -15,9 +15,10 @@ const MENUS = [
 const normalize = (text: string) => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
 
 export function TopMenu({
-  sections, paletteOpen, onPalette, connectionsOpen, onConnections, resultsOpen, onResults,
+  sections, extra = [], paletteOpen, onPalette, connectionsOpen, onConnections, resultsOpen, onResults,
 }: {
   sections: MenuSections;
+  extra?: { action: MenuAction; label: string }[];
   paletteOpen: boolean;
   onPalette: (open: boolean) => void;
   connectionsOpen: boolean;
@@ -35,10 +36,15 @@ export function TopMenu({
   const input = useRef<HTMLInputElement>(null);
   const labels = useRef<Partial<Record<MenuId, HTMLButtonElement>>>({});
   const words = normalize(query.trim()).split(/\s+/);
-  const matches = paletteOpen ? MENUS.flatMap(({ id: key, label }) => sections[key].flatMap((action) =>
-    action && action.id !== "palette" && !action.disabled && words.every((word) => normalize(`${action.label} ${label} ${action.shortcut ?? ""}`).includes(word))
-      ? [{ action, label }] : [],
-  )) : [];
+  const matches = paletteOpen ? [
+    ...MENUS.flatMap(({ id: key, label }) => sections[key].flatMap((action) =>
+      action && action.id !== "palette" && words.every((word) => normalize(`${action.label} ${label} ${action.shortcut ?? ""}`).includes(word))
+        ? [{ action, label }] : [],
+    )),
+    ...extra.flatMap(({ action, label }) =>
+      words.every((word) => normalize(`${action.label} ${label} ${action.shortcut ?? ""}`).includes(word))
+        ? [{ action, label }] : []),
+  ] : [];
   const selected = Math.min(cursor, matches.length - 1);
   const optionId = (index: number) => `${id}-option-${index}`;
 
@@ -190,7 +196,7 @@ export function TopMenu({
             <div className="top-palette-matches" role="listbox" aria-label="Comandos encontrados" id={`${id}-matches`}>
               {matches.map(({ action, label }, index) => (
                 <button key={action.id} id={optionId(index)} type="button" tabIndex={-1} role="option" aria-selected={index === selected}
-                  onClick={() => choose(action, "palette")}>
+                  disabled={action.disabled} onClick={() => choose(action, "palette")}>
                   <span>{action.label} <small>{label}</small></span>{action.shortcut ? <kbd>{action.shortcut}</kbd> : null}
                 </button>
               ))}

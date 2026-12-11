@@ -8,6 +8,7 @@ import type { QueryMenuState, WorkbenchRequest } from "../../app/menuCommands";
 import { useToast } from "../../app/toast";
 import { CatalogScope } from "../query/catalogScope";
 import { QueryWorkspace } from "../query/QueryWorkspace";
+import { readTabSession } from "../query/tabSession";
 import { WelcomeHome } from "../query/WelcomeHome";
 import { Button, Dialog } from "../../shared/ui";
 import { ConnectionForm } from "./ConnectionForm";
@@ -159,6 +160,19 @@ export function ConnectionsView({
       cancelled = true;
     };
   }, [refresh]);
+
+  const restoredSession = useRef(false);
+  useEffect(() => {
+    if (loading || restoredSession.current || selectedId) return;
+    const session = readTabSession();
+    const active = session?.tabs.find((tab) => tab.id === session.activeId) ?? session?.tabs[0];
+    if (!active) return;
+    const owner = connections.find((item) => item.id === active.connectionId) ?? connections[0];
+    if (!owner) return;
+    restoredSession.current = true;
+    setSelectedId(owner.id);
+    setMode({ type: "detail" });
+  }, [loading, connections, selectedId]);
 
   useEffect(() => {
     if (!pendingSql || loading) {

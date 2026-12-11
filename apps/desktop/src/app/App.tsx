@@ -14,7 +14,7 @@ import { WhatsNew } from "../features/welcome/WhatsNew";
 import { Dialog } from "../shared/ui";
 import { api, errorMessage } from "./api";
 import {
-  applyEditorKeybindings, assignShortcut, formatCombo, loadOverrides, matchShortcut, rememberRecentSql,
+  applyEditorKeybindings, assignShortcut, formatCombo, LISTED_SHORTCUTS, loadOverrides, matchShortcut, rememberRecentSql,
   readRecentSql, saveOverrides, shortcutFor, type KeyOverrides, KeybindingsDialog,
 } from "./keybindings";
 import type { MenuSections, QueryMenuCommand, QueryMenuState, WorkbenchRequest } from "./menuCommands";
@@ -308,6 +308,21 @@ function Shell() {
   const ThemeIcon = settings.theme === "dark" ? Moon : settings.theme === "light" ? Sun : Monitor;
   const panelOpen = connectionsOpen;
   const currentQuery = queryMenu;
+  const listed = LISTED_SHORTCUTS.map((item) => ({
+    label: item.group,
+    action: {
+      id: item.id,
+      label: item.label,
+      shortcut: item.shortcut,
+      disabled: item.unavailable
+        || (item.needs === "query" && !currentQuery)
+        || (item.needs === "result" && !currentQuery?.canExport),
+      run: () => {
+        if (item.id === "toggle-connections-alt") toggleConnections();
+        else currentQuery?.runExtra?.(item.id);
+      },
+    },
+  }));
   const bound = (id: string) => shortcutFor(id, overrides) || undefined;
   const editAction = (id: QueryMenuCommand, label: string) => ({
     id, label, shortcut: bound(id), disabled: !currentQuery, run: () => runQueryCommand(id),
@@ -363,7 +378,7 @@ function Shell() {
       className={`shell${panelOpen ? " panel-open" : ""}`}
       style={{ gridTemplateColumns: panelOpen ? `var(--activity-width) ${settings.sidebarWidth}px minmax(0, 1fr)` : undefined }}
     >
-      <TopMenu sections={menus} paletteOpen={paletteOpen} onPalette={setPaletteOpen}
+      <TopMenu sections={menus} extra={listed} paletteOpen={paletteOpen} onPalette={setPaletteOpen}
         connectionsOpen={panelOpen} onConnections={toggleConnections}
         resultsOpen={currentQuery?.resultsOpen} onResults={() => runQueryCommand("toggle-results")} />
       <nav className="activity" aria-label="Principal">

@@ -11,6 +11,43 @@ export interface KeyCommand {
   monaco?: string;
 }
 
+export interface ListedShortcut {
+  id: string;
+  label: string;
+  shortcut: string;
+  group: string;
+  /** query exige uma aba; result exige uma grade; unavailable só aparece. */
+  needs?: "query" | "result";
+  unavailable?: boolean;
+}
+
+/** Atalhos que já funcionam e não passam pelo menu. Ficam visíveis e não são reatribuídos. */
+export const LISTED_SHORTCUTS: ListedShortcut[] = [
+  { id: "execute", label: "Executar consulta", shortcut: "F5", group: "Consulta", needs: "query" },
+  { id: "execute-ctrl", label: "Executar consulta", shortcut: "Ctrl+Enter", group: "Consulta", needs: "query" },
+  { id: "suggest", label: "Sugestões no editor", shortcut: "Ctrl+Espaço", group: "Editor", needs: "query" },
+  { id: "comment", label: "Comentar linha", shortcut: "Ctrl+K Ctrl+C", group: "Editor", needs: "query" },
+  { id: "uncomment", label: "Descomentar linha", shortcut: "Ctrl+K Ctrl+U", group: "Editor", needs: "query" },
+  { id: "cursor-above", label: "Adicionar cursor acima", shortcut: "Shift+Alt+↑", group: "Editor", needs: "query" },
+  { id: "cursor-below", label: "Adicionar cursor abaixo", shortcut: "Shift+Alt+↓", group: "Editor", needs: "query" },
+  { id: "word-left", label: "Palavra anterior", shortcut: "Ctrl+←", group: "Editor", needs: "query" },
+  { id: "word-right", label: "Próxima palavra", shortcut: "Ctrl+→", group: "Editor", needs: "query" },
+  { id: "change-all", label: "Alterar todas as ocorrências", shortcut: "Ctrl+F2", group: "Editor", needs: "query" },
+  { id: "go-to-definition", label: "Ir para definição", shortcut: "F12", group: "Editor", unavailable: true },
+  { id: "format-document", label: "Formatar o documento", shortcut: "Shift+Alt+F", group: "Editor", unavailable: true },
+  { id: "refactor", label: "Refatorar", shortcut: "Ctrl+Shift+R", group: "Editor", unavailable: true },
+  { id: "toggle-connections-alt", label: "Mostrar ou ocultar o painel de conexões", shortcut: "Ctrl+\\", group: "Ver" },
+  { id: "grid-select", label: "Selecionar tudo na grade", shortcut: "Ctrl+A", group: "Grade", needs: "result" },
+  { id: "grid-copy", label: "Copiar da grade", shortcut: "Ctrl+C", group: "Grade", needs: "result" },
+  { id: "grid-copy-headers", label: "Copiar da grade com cabeçalhos", shortcut: "Ctrl+Shift+C", group: "Grade", needs: "result" },
+  { id: "grid-headers", label: "Copiar cabeçalhos da grade", shortcut: "Ctrl+Shift+H", group: "Grade", needs: "result" },
+  { id: "grid-export-csv", label: "Salvar grade como CSV", shortcut: "Ctrl+K Ctrl+C", group: "Grade", needs: "result" },
+  { id: "grid-export-xlsx", label: "Salvar grade como Excel", shortcut: "Ctrl+K Ctrl+E", group: "Grade", needs: "result" },
+  { id: "grid-export-json", label: "Salvar grade como JSON", shortcut: "Ctrl+K Ctrl+J", group: "Grade", needs: "result" },
+  { id: "grid-export-md", label: "Salvar grade como Markdown", shortcut: "Ctrl+K Ctrl+M", group: "Grade", needs: "result" },
+  { id: "grid-export-xml", label: "Salvar grade como XML", shortcut: "Ctrl+K Ctrl+X", group: "Grade", needs: "result" },
+];
+
 export const KEY_COMMANDS: KeyCommand[] = [
   { id: "new-query", label: "Nova consulta", defaultShortcut: "Ctrl+N", scope: "window" },
   { id: "new-connection", label: "Nova conexão", defaultShortcut: "", scope: "window" },
@@ -185,7 +222,11 @@ export function KeybindingsDialog({
   const [pending, setPending] = useState("");
   const [query, setQuery] = useState("");
   const term = query.trim().toLowerCase();
-  const commands = KEY_COMMANDS.filter((command) => command.label.toLowerCase().includes(term));
+  const rows: { id: string; label: string; locked: boolean; fixed?: string }[] = [
+    ...KEY_COMMANDS.map((command) => ({ id: command.id, label: command.label, locked: false })),
+    ...LISTED_SHORTCUTS.map((command) => ({ id: command.id, label: command.label, locked: true, fixed: command.shortcut })),
+  ];
+  const commands = rows.filter((command) => `${command.label} ${command.fixed ?? shortcutFor(command.id, overrides)}`.toLowerCase().includes(term));
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
 
@@ -232,14 +273,16 @@ export function KeybindingsDialog({
 
   return (
     <Dialog title="Atalhos de teclado" onClose={onClose}>
-      <p>Clique no atalho e pressione a combinação nova. Backspace deixa o comando sem atalho. Esc cancela. Executar a consulta continua em F5 e Ctrl+Enter.</p>
+      <p>Clique no atalho e pressione a combinação nova. Backspace deixa o comando sem atalho. Esc cancela. A execução, o editor e a grade também aparecem aqui; esses atalhos continuam fixos.</p>
       <label className="field">
         <span>Pesquisar</span>
         <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Nome do comando" />
       </label>
       <ul className="keybinding-list">
         {commands.map((command) => {
-          const shortcut = recording === command.id && pending ? pending : shortcutFor(command.id, overrides);
+          const shortcut = command.locked
+            ? command.fixed ?? ""
+            : recording === command.id && pending ? pending : shortcutFor(command.id, overrides);
           return (
             <li key={command.id}>
               <span>{command.label}</span>
@@ -247,6 +290,8 @@ export function KeybindingsDialog({
                 type="button"
                 className={recording === command.id ? "recording" : ""}
                 aria-label={`Atalho de ${command.label}`}
+                disabled={command.locked}
+                title={command.locked ? "Atalho fixo" : undefined}
                 onClick={() => { setPending(""); setRecording(command.id); }}
               >
                 <ShortcutKeys shortcut={shortcut} />

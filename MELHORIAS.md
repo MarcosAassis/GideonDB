@@ -12,14 +12,14 @@ Checklist atualizado em dezembro de 2026 para a versão 1.0.4. Caixas marcadas i
 - [x] Gravar o banco do SQL Server no histórico e nos scripts. Reabrir no Histórico, Scripts ou Favoritos mantém o banco salvo; registros de versões anteriores continuam abrindo com o banco padrão.
 - [x] Distinguir o banco selecionado na aba do banco da sessão na árvore. Clicar na árvore continua sem trocar o contexto da aba.
 - [x] Atualizar o catálogo sem desconectar e avisar quando a lista atinge o limite de 4000 tabelas (recursos já existentes, preservados).
-- [ ] Restaurar abas não salvas após fechar e reabrir o aplicativo.
+- [x] Restaurar abas não salvas após fechar e reabrir o aplicativo. O SQL, a conexão, o banco e a aba ativa voltam; o resultado da grade não é guardado.
 
 ## 3. Autocomplete
 - [x] Usar palavras por motor, filtrar por prefixo e limitar a lista de sugestões.
 - [x] Usar apenas o catálogo do banco selecionado. Invalidar dados antigos ao atualizar, desconectar ou reconectar.
-- [x] Sugerir tabelas qualificadas por schema e, no SQL Server, por banco e schema. Consultar colunas sob demanda para referências qualificadas e aliases simples de `FROM` e `JOIN`.
+- [x] Sugerir tabelas qualificadas por schema e, no SQL Server, por banco e schema. Consultar colunas sob demanda para referências qualificadas e aliases de `FROM` e `JOIN`.
 - [x] Testar o widget real do Monaco em Chromium: digitação, `Ctrl+Espaço` e aceitação com `Enter`.
-- [ ] Inferir colunas sem qualificador e de CTEs ou subconsultas.
+- [x] Inferir colunas sem qualificador e as colunas expostas por CTEs ou subconsultas, inclusive `SELECT *`.
 
 ## 4. Confirmação e autenticação
 - [x] Pedir confirmação também para `UPDATE`, `MERGE`, chamadas explícitas e operações reconhecidas após uma CTE. O diálogo mostra a conexão e o banco quando disponível. Continua valendo uma instrução SQL por execução.
@@ -29,6 +29,7 @@ A confirmação ajuda a evitar cliques acidentais; não é controle de permissõ
 
 ## 5. Grade e interface
 - [x] Copiar célula por teclado ou menu de contexto e filtrar localmente as linhas carregadas, sem reexecutar SQL. Preservar a virtualização e a numeração de origem.
+- [x] Mostrar na paleta de comandos e na configuração de atalhos os atalhos da execução, do editor e da grade. Executar continua em F5 e Ctrl+Enter.
 - [x] Remover a repetição do nome da conexão e do banco na barra de resultados; os seletores continuam acima do editor.
 - [ ] Selecionar células em bloco, redimensionar colunas, ordenar localmente e virtualizar colunas.
 - [ ] Exportar em fluxo e disponibilizar valores longos completos. A exportação continua usando os dados carregados na grade, e as células preservam o limite atual de exibição.
@@ -59,7 +60,7 @@ A confirmação ajuda a evitar cliques acidentais; não é controle de permissõ
 - [ ] Formatar SQL, ir para definição e dividir o editor. Os itens aparecem no menu e ficam desativados.
 
 ## 9. Versão 1.0.2
-- [x] Mostrar o comando, as linhas e o tempo da consulta uma vez, na barra de status, em segundos.
+- [x] Mostrar o tempo da consulta abaixo da grade, em segundos, atualizando enquanto ela executa e permanecendo visível ao terminar.
 - [x] Maximizar a janela com duplo clique na barra superior, sem voltar ao tamanho anterior no mesmo clique.
 - [x] Abrir histórico, favoritos, scripts e configurações no painel lateral, no mesmo lugar de conexões e agente, sem fechar a consulta.
 

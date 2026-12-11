@@ -972,6 +972,24 @@ button:disabled { cursor: not-allowed; }
   align-items: center;
   gap: 2px;
 }
+.query-elapsed {
+  margin-left: auto;
+  padding: 0 8px;
+  color: var(--text);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.query-elapsed-bar {
+  flex: none;
+  display: flex;
+  justify-content: flex-end;
+  padding: 3px 10px;
+  border-top: 1px solid var(--line);
+  background: var(--bg);
+  color: var(--text);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
 .query-tool {
   display: inline-flex;
   flex: none;
@@ -1234,7 +1252,9 @@ button:disabled { cursor: not-allowed; }
 .keybinding-list { list-style: none; margin: 8px 0 0; padding: 0; max-height: min(360px, 50vh); overflow: auto; }
 .keybinding-list li { display: grid; grid-template-columns: 1fr auto; gap: 16px; align-items: center; padding: 4px 0; }
 .keybinding-list button { border: 0; background: transparent; color: inherit; font: inherit; cursor: pointer; padding: 2px 4px; border-radius: 4px; }
+.keybinding-list button:disabled { cursor: default; opacity: 1; }
 .keybinding-list button.recording { outline: 1px solid var(--accent); }
+.top-palette-matches button:disabled { opacity: 0.72; }
 .file-pick { list-style: none; margin: 0; padding: 0; max-height: 320px; overflow: auto; }
 .file-pick button { display: block; width: 100%; padding: 6px 4px; border: 0; background: transparent; color: inherit; text-align: left; cursor: pointer; }
 .file-pick button:hover { background: var(--accent-soft); }

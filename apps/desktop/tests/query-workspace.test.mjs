@@ -111,7 +111,7 @@ const fixture = `
       pending: null, pendingSql, onPendingConsumed: () => setPendingSql(null),
       onConnect: ({ id }) => { sessionCalls.push(["connect", id]); setActiveIds([...activeIds, id]); },
       onDisconnect: ({ id }) => { sessionCalls.push(["disconnect", id]); setActiveIds(activeIds.filter((current) => current !== id)); },
-      onStatus: setStatus, onTabDatabase: () => {}, shortcutsActive: true,
+      onStatus: setStatus, onTabDatabase: () => {}, shortcutsActive: true, persistTabs: false,
     });
   }
   const root = createRoot(document.getElementById("fixture"), {
@@ -120,8 +120,17 @@ const fixture = `
   window.queryMonaco = ensureMonaco;
   window.flushMenu = (button) => flushSync(() => button.click());
   root.render(h(Fixture));
-  window.mountShell = async () => {
+  window.mountShell = async (seed) => {
     const { App } = await import("/src/app/App.tsx");
+    root.render(null);
+    await new Promise((resolve) => {
+      const waitGone = () => {
+        if (document.querySelector(".shell, .query-workspace, .boot-skeleton")) requestAnimationFrame(waitGone);
+        else requestAnimationFrame(resolve);
+      };
+      requestAnimationFrame(waitGone);
+    });
+    if (typeof seed === "string") localStorage.setItem("gideondb-open-tabs", seed);
     root.render(h(App));
   };
 `;
@@ -379,6 +388,11 @@ test("QueryWorkspace: execução e cancelamento isolados por conexão", {
   assert.ok(layout.contentWidth < layout.scrollWidth);
   assert.ok(layout.railRight && layout.railBelow);
   assert.match((await state()).status, /SELECT · 1 linha · 0,001 s/);
+  await waitFor(
+    () => evaluate("document.querySelector('.query-elapsed-bar')?.textContent ?? ''"),
+    (text) => /^\d+(,\d)? s$/.test(text),
+    "O tempo da consulta não permaneceu abaixo da grade",
+  );
   assert.equal(await evaluate("document.querySelector('.query-pager')"), null);
   await evaluate("document.querySelector('.result-grid-rail [aria-label=\"Salvar como XML\"]').click()");
   const [dialog, written] = await waitFor(() => evaluate("queryFixture.fileCalls"), (all) => all.length === 2, "A exportação XML não chegou à API");
@@ -624,8 +638,22 @@ test("QueryWorkspace: execução e cancelamento isolados por conexão", {
     "Enter não criou o grupo",
   );
 
+  await menuClick("Ajuda", "Configurar atalhos de teclado");
+  await waitFor(
+    () => evaluate("document.querySelector('[role=dialog][aria-label=\"Atalhos de teclado\"]')?.textContent ?? ''"),
+    (text) => text.includes("F5") && text.includes("Ctrl+Enter") && text.includes("Ctrl+Espaço") && text.includes("Comentar linha") && text.includes("Salvar grade como CSV"),
+    "A configuração não listou os atalhos existentes",
+  );
+  await evaluate("window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))");
+  await waitFor(() => evaluate("document.querySelector('[role=dialog]') === null"), Boolean, "O diálogo de atalhos não fechou");
+
   await evaluate("window.dispatchEvent(new KeyboardEvent('keydown', { key: 'p', ctrlKey: true, shiftKey: true, cancelable: true }))");
   await waitFor(() => evaluate("document.activeElement?.getAttribute('role')"), (role) => role === "combobox", "Ctrl+Shift+P não focou a paleta");
+  await waitFor(
+    () => evaluate("[...document.querySelectorAll('.top-palette [role=option]')].map((button) => button.textContent).join('\\n')"),
+    (text) => text.includes("Executar consulta") && text.includes("F5") && text.includes("Ctrl+Enter") && text.includes("Ctrl+K Ctrl+C"),
+    "A paleta não listou os atalhos existentes",
+  );
   await evaluate("window.dispatchEvent(new KeyboardEvent('keydown', { key: 'r', ctrlKey: true, cancelable: true }))");
   assert.equal(await evaluate("!!document.querySelector('.query-result')"), true, "Atalhos do editor não devem atuar com a paleta aberta");
   await send("Input.insertText", { text: "historico" });
@@ -654,4 +682,20 @@ test("QueryWorkspace: execução e cancelamento isolados por conexão", {
   assert.match(await evaluate("document.querySelector('.query-welcome')?.textContent ?? ''"), /Mostrar todos os comandos/);
   assert.match(await evaluate("document.querySelector('.query-welcome')?.textContent ?? ''"), /Abrir a pasta/);
   assert.match(await evaluate("document.querySelector('.query-welcome')?.textContent ?? ''"), /Não Associado/);
+  const restored = JSON.stringify({
+    activeId: "restored",
+    tabs: [{
+      id: "restored", title: "Recuperada", sql: "SELECT recuperada",
+      connectionId: "a", engine: "sqlserver", database: "base_a",
+      scriptId: null, scriptName: null, favorite: false, filePath: null, groupId: null, plain: false,
+    }],
+  });
+  await evaluate(`window.mountShell(${JSON.stringify(restored)})`);
+  await waitFor(
+    () => evaluate("document.querySelector('.view-lines')?.textContent.replaceAll('\\u00a0', ' ').trim() ?? ''"),
+    (text) => text === "SELECT recuperada",
+    "A aba não voltou depois de reabrir",
+    15_000,
+  );
+  assert.match(await evaluate("document.querySelector('.query-tabs [aria-selected=true]')?.textContent ?? ''"), /Recuperada/);
 });

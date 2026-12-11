@@ -138,7 +138,7 @@ test("sem vazamento em comentários, literais, qualificadores desconhecidos ou a
   const { context, columns } = fixture("postgres");
   for (const sql of [
     "-- public.|", "/* public.| */", "SELECT 'public.|'", "SELECT $hi$ public.| $hi$",
-    "SELECT wrong.| FROM public.orders", "SELECT o.| FROM (SELECT * FROM public.orders) o",
+    "SELECT wrong.| FROM public.orders",
     "SELECT o.| FROM public.orders o JOIN public.orders o ON true",
   ]) {
     assert.deepEqual(labels(await at(sql, context)), [], sql);
@@ -186,4 +186,28 @@ test("mudança de aba descarta colunas em trânsito sem invalidar o cache da ses
   assert.deepEqual(labels(await at("SELECT dbo.orders.|", context)), []);
   const next = new CatalogScope(async () => main, async () => ["new_column"]);
   assert.deepEqual(labels(await at("SELECT dbo.orders.|", { ...context, scope: next })), ["new_column"]);
+});
+
+test("infere colunas sem qualificador, de CTE e de subconsulta", async () => {
+  const { context, columns } = fixture();
+  assert.deepEqual(labels(await at("SELECT Quoted| FROM dbo.orders", context)), ["Quoted]Column"]);
+  assert.deepEqual(labels(await at("SELECT orders.Quoted| FROM dbo.orders", context)), ["Quoted]Column"]);
+  assert.deepEqual(labels(await at("SELECT orders.Quoted| FROM dbo.orders o", context)), []);
+  assert.deepEqual(labels(await at("SELECT Quoted| FROM dbo.orders o JOIN dbo.customers c ON o.CustomerID = c.CustomerID", context)), ["Quoted]Column"]);
+  assert.deepEqual(labels(await at("SELECT Quoted| FROM dbo.orders, dbo.customers", context)), ["Quoted]Column"]);
+  assert.deepEqual(labels(await at("WITH p AS (SELECT Quoted| FROM dbo.orders) SELECT 1", context)), ["Quoted]Column"]);
+  assert.deepEqual(labels(await at("WITH p AS (SELECT * FROM dbo.orders) SELECT Quoted| FROM p", context)), ["Quoted]Column"]);
+  assert.deepEqual(labels(await at("WITH p (id) AS (SELECT CustomerID FROM dbo.orders) SELECT p.id| FROM p", context)), ["id"]);
+  assert.deepEqual(columns.some((table) => table.table === "orders"), true);
+  const before = columns.length;
+  const bare = labels(await at("WITH p (id) AS (SELECT CustomerID FROM dbo.orders) SELECT id| FROM p p2", context));
+  assert.ok(bare.includes("id"));
+  assert.equal(columns.length, before);
+  assert.deepEqual(labels(await at("SELECT o.tot| FROM (SELECT OrderTotal AS total FROM dbo.orders) o", context)), ["total"]);
+  assert.deepEqual(labels(await at("SELECT o.Quoted| FROM (SELECT * FROM dbo.orders) o", context)), ["Quoted]Column"]);
+  assert.ok(labels(await at("WITH a AS (SELECT CustomerID AS id FROM dbo.orders), b AS (SELECT id| FROM a) SELECT id FROM b", context)).includes("id"));
+  assert.deepEqual(labels(await at("WITH r AS (SELECT * FROM r) SELECT r.Quoted| FROM r", context)), []);
+  const pg = fixture("postgres");
+  assert.deepEqual(labels(await at("SELECT o.Quoted| FROM (SELECT * FROM public.orders) o", pg.context)), ["Quoted]Column"]);
+  assert.deepEqual(pg.columns, [{ database: null, schema: "public", table: "orders" }]);
 });

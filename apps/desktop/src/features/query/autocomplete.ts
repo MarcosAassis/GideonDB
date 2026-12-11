@@ -120,44 +120,272 @@ function named<T>(items: readonly T[], token: Token, engine: Engine, nameOf: (it
   return matches.find((item) => nameOf(item) === token.value) ?? (matches.length === 1 ? matches[0] : undefined);
 }
 
-/** Só aliases de FROM/JOIN simples, de tabelas explicitamente qualificadas. */
-function aliasSource(tokens: Token[], before: number, qualifier: Token, engine: Engine): Token[] | undefined {
-  let start = before;
-  while (start >= 0 && !symbol(tokens[start], ";")) start--;
-  if (word(tokens[++start]) !== "select") return;
+function identText(token: Token, engine: Engine): string {
+  if (token.delimiter) return token.value;
+  if (engine === "oracle") return token.value.toUpperCase();
+  if (engine === "postgres") return token.value.toLowerCase();
+  return token.value;
+}
+
+function sameIdent(left: Token, right: Token, engine: Engine) {
+  return matchesName(identText(left, engine), right, engine);
+}
+
+interface Frame { start: number; end: number; depth: number }
+interface Factor {
+  alias: Token | null;
+  table: Token[] | null;
+  queryOpen: number | null;
+  queryClose: number | null;
+}
+interface CteDef {
+  name: Token;
+  columns: string[] | null;
+  open: number;
+  close: number;
+  scopeEnd: number;
+}
+
+function queryFrames(tokens: Token[]): Frame[] {
+  const frames: Frame[] = [];
+  const open: Frame[] = [];
   let depth = 0;
-  let inFrom = false;
-  let source: Token[] | undefined;
-  for (let i = start + 1; i < tokens.length; i++) {
+  const closeDeeper = (maxDepth: number, end: number) => {
+    while (open.length && open[open.length - 1].depth > maxDepth) open.pop()!.end = end;
+  };
+  for (let i = 0; i < tokens.length; i++) {
     const token = tokens[i];
-    if (i === before + 1 && depth > 0) return;
-    if (depth === 0 && symbol(token, ";")) break;
     if (symbol(token, "(")) { depth++; continue; }
-    if (symbol(token, ")")) { depth--; continue; }
-    if (depth !== 0) continue;
+    if (symbol(token, ")")) {
+      depth--;
+      closeDeeper(depth, i);
+      continue;
+    }
+    if (depth === 0 && symbol(token, ";")) {
+      closeDeeper(-1, i);
+      continue;
+    }
     const keyword = word(token);
-    if (["union", "intersect", "except", "minus"].includes(keyword)) return;
-    if (["where", "order", "group", "having", "offset", "fetch"].includes(keyword)) inFrom = false;
-    if (inFrom && symbol(token, ",")) return;
-    if (keyword !== "from" && keyword !== "join") continue;
-    inFrom = true;
-    const parts: Token[] = [];
+    if (keyword !== "select" && keyword !== "update" && keyword !== "delete") continue;
+    while (open.length && open[open.length - 1].depth === depth) open.pop()!.end = i;
+    const frame = { start: i, end: tokens.length, depth };
+    frames.push(frame);
+    open.push(frame);
+  }
+  return frames;
+}
+
+function scopeEnd(tokens: Token[], from: number, depth: number): number {
+  let current = depth;
+  for (let i = from + 1; i < tokens.length; i++) {
+    if (symbol(tokens[i], "(")) current++;
+    else if (symbol(tokens[i], ")")) {
+      current--;
+      if (current < depth) return i;
+    } else if (depth === 0 && symbol(tokens[i], ";")) return i;
+  }
+  return tokens.length;
+}
+
+function cteDefs(tokens: Token[], engine: Engine): CteDef[] {
+  const defs: CteDef[] = [];
+  let depth = 0;
+  for (let i = 0; i < tokens.length; i++) {
+    if (symbol(tokens[i], "(")) { depth++; continue; }
+    if (symbol(tokens[i], ")")) { depth--; continue; }
+    if (word(tokens[i]) !== "with") continue;
+    const end = scopeEnd(tokens, i, depth);
     let pos = i + 1;
-    while (tokens[pos]?.kind === "name" && !tokens[pos].open) {
-      parts.push(tokens[pos++]);
-      if (!symbol(tokens[pos], ".")) break;
+    if (word(tokens[pos]) === "recursive") pos++;
+    while (pos < tokens.length) {
+      const name = tokens[pos];
+      if (name?.kind !== "name" || name.open) break;
+      pos++;
+      let columns: string[] | null = null;
+      if (symbol(tokens[pos], "(") && word(tokens[pos + 1]) !== "select") {
+        const saved = pos;
+        pos++;
+        const names: string[] = [];
+        let list = true;
+        while (tokens[pos] && !symbol(tokens[pos], ")")) {
+          if (tokens[pos].kind === "name") names.push(identText(tokens[pos], engine));
+          else if (!symbol(tokens[pos], ",")) { list = false; break; }
+          pos++;
+        }
+        if (list && symbol(tokens[pos], ")")) {
+          columns = names;
+          pos++;
+        } else pos = saved;
+      }
+      if (word(tokens[pos]) !== "as" || !symbol(tokens[pos + 1], "(")) break;
+      pos += 2;
+      const open = pos;
+      let nested = 1;
+      while (pos < tokens.length && nested) {
+        if (symbol(tokens[pos], "(")) nested++;
+        else if (symbol(tokens[pos], ")")) nested--;
+        if (nested) pos++;
+      }
+      defs.push({ name, columns, open, close: pos, scopeEnd: end });
+      pos++;
+      if (!symbol(tokens[pos], ",")) break;
       pos++;
     }
-    if (parts.length === 0 || symbol(tokens[pos], "(") || symbol(tokens[pos], "@") || symbol(tokens[pos], ".")) return;
-    const explicit = word(tokens[pos]) === "as";
-    const alias = tokens[explicit ? pos + 1 : pos];
-    if (alias?.kind !== "name" || alias.open || (!explicit && keywordSets[engine].has(word(alias)))) continue;
-    const aliasName = alias.delimiter ? alias.value : engine === "oracle" ? alias.value.toUpperCase() : lower(alias.value);
-    if (!matchesName(aliasName, qualifier, engine)) continue;
-    if (source || (parts.length !== 2 && !(engine === "sqlserver" && parts.length === 3))) return;
-    source = parts;
   }
-  return source;
+  return defs;
+}
+
+function enclosingFrame(frames: Frame[], index: number): Frame | undefined {
+  let best: Frame | undefined;
+  for (const frame of frames) {
+    if (frame.start > index || index >= frame.end) continue;
+    if (!best || frame.depth > best.depth || (frame.depth === best.depth && frame.start > best.start)) best = frame;
+  }
+  return best;
+}
+
+function frameInside(frames: Frame[], open: number, close: number): Frame | undefined {
+  let best: Frame | undefined;
+  for (const frame of frames) {
+    if (frame.start < open || frame.start >= close) continue;
+    if (!best || frame.depth < best.depth || (frame.depth === best.depth && frame.start < best.start)) best = frame;
+  }
+  return best;
+}
+
+const clauseEnd = new Set(["from", "where", "group", "order", "having", "union", "intersect", "except", "minus", "limit", "offset", "fetch", "set", "into", "returning"]);
+
+function selectItems(tokens: Token[], frame: Frame): Token[][] {
+  const items: Token[][] = [];
+  let current: Token[] = [];
+  let depth = 0;
+  let started = false;
+  for (let i = frame.start + 1; i < frame.end; i++) {
+    const token = tokens[i];
+    if (token.kind === "ignored") continue;
+    if (!started && depth === 0 && word(token) === "top") {
+      const next = tokens[i + 1];
+      if (symbol(next, "(")) {
+        let nested = 0;
+        do {
+          i++;
+          if (symbol(tokens[i], "(")) nested++;
+          else if (symbol(tokens[i], ")")) nested--;
+        } while (nested && i + 1 < frame.end);
+      } else if (next) i++;
+      continue;
+    }
+    if (symbol(token, "(")) {
+      depth++;
+      started = true;
+      current.push(token);
+      continue;
+    }
+    if (symbol(token, ")")) {
+      depth = Math.max(0, depth - 1);
+      if (started) current.push(token);
+      continue;
+    }
+    if (depth === 0 && clauseEnd.has(word(token))) break;
+    if (depth === 0 && symbol(token, ",")) {
+      if (current.length) items.push(current);
+      current = [];
+      started = true;
+      continue;
+    }
+    if (!started && depth === 0 && (word(token) === "distinct" || word(token) === "all")) continue;
+    started = true;
+    current.push(token);
+  }
+  if (current.length) items.push(current);
+  return items;
+}
+
+function outputName(item: Token[], engine: Engine): { kind: "star" } | { kind: "qualified-star"; qualifier: Token } | { kind: "name"; name: string } | null {
+  const names = item.filter((token) => token.kind !== "ignored");
+  if (names.length === 1 && names[0].value === "*") return { kind: "star" };
+  if (names.length === 3 && names[0].kind === "name" && symbol(names[1], ".") && names[2].value === "*") {
+    return { kind: "qualified-star", qualifier: names[0] };
+  }
+  let head = names;
+  const last = names[names.length - 1];
+  const prev = names[names.length - 2];
+  if (word(prev) === "as" && last?.kind === "name") head = names.slice(0, -2);
+  else if (last?.kind === "name" && prev && !symbol(prev, ".") && !keywordSets[engine].has(word(last)) && names.length > 1) {
+    head = names.slice(0, -1);
+  } else if (!(head.length % 2 === 1 && head.every((token, index) => index % 2 === 0 ? token.kind === "name" : symbol(token, ".")))) {
+    return null;
+  }
+  if (word(prev) === "as" || (last?.kind === "name" && prev && !symbol(prev, ".") && names.length > 1 && head.length !== names.length)) {
+    return { kind: "name", name: identText(last, engine) };
+  }
+  const column = head[head.length - 1];
+  return column?.kind === "name" ? { kind: "name", name: identText(column, engine) } : null;
+}
+
+function readFactors(tokens: Token[], frame: Frame, engine: Engine): Factor[] {
+  const factors: Factor[] = [];
+  let depth = 0;
+  let expect = word(tokens[frame.start]) === "update";
+  const stop = new Set(["where", "group", "order", "having", "union", "intersect", "except", "minus", "limit", "offset", "fetch", "set", "returning", "window"]);
+  for (let i = frame.start + 1; i < frame.end; i++) {
+    const token = tokens[i];
+    if (token.kind === "ignored") continue;
+    if (symbol(token, "(")) {
+      if (expect && depth === 0) {
+        const open = i + 1;
+        let nested = 1;
+        let close = i;
+        for (let j = open; j < frame.end && nested; j++) {
+          if (symbol(tokens[j], "(")) nested++;
+          else if (symbol(tokens[j], ")")) nested--;
+          close = j;
+        }
+        let pos = close + 1;
+        if (word(tokens[pos]) === "as") pos++;
+        const alias = tokens[pos];
+        const namedAlias = alias?.kind === "name" && !alias.open && !keywordSets[engine].has(word(alias)) ? alias : null;
+        factors.push({ alias: namedAlias, table: null, queryOpen: open, queryClose: close });
+        i = namedAlias ? pos : close;
+        expect = false;
+        continue;
+      }
+      depth++;
+      continue;
+    }
+    if (symbol(token, ")")) { depth = Math.max(0, depth - 1); continue; }
+    if (depth !== 0) continue;
+    const keyword = word(token);
+    if (stop.has(keyword)) { expect = false; continue; }
+    if (keyword === "from" || keyword === "join" || keyword === "apply") { expect = true; continue; }
+    if (symbol(token, ",")) { expect = true; continue; }
+    if (!expect || token.kind !== "name" || token.open) continue;
+    if (keyword === "only" || keyword === "lateral") continue;
+    const parts = [token];
+    let pos = i + 1;
+    while (symbol(tokens[pos], ".") && tokens[pos + 1]?.kind === "name" && !tokens[pos + 1].open) {
+      parts.push(tokens[pos + 1]);
+      pos += 2;
+    }
+    if (symbol(tokens[pos], "(") || symbol(tokens[pos], "@") || symbol(tokens[pos], ".")) {
+      expect = false;
+      continue;
+    }
+    let aliasPos = pos;
+    if (word(tokens[aliasPos]) === "as") aliasPos++;
+    const alias = tokens[aliasPos];
+    const namedAlias = alias?.kind === "name" && !alias.open && !keywordSets[engine].has(word(alias)) ? alias : null;
+    factors.push({ alias: namedAlias, table: parts, queryOpen: null, queryClose: null });
+    i = namedAlias ? aliasPos : pos - 1;
+    expect = false;
+  }
+  return factors;
+}
+
+function factorMatches(factor: Factor, qualifier: Token, engine: Engine) {
+  if (factor.alias) return sameIdent(factor.alias, qualifier, engine);
+  const part = factor.table?.at(-1);
+  return !!part && sameIdent(part, qualifier, engine);
 }
 
 function quoteIdent(engine: Engine, name: string, delimiter?: Delimiter) {
@@ -308,7 +536,130 @@ export async function completeSql(
       if (!add("column", column, `${schema.name}.${table}`)) break;
     }
   }
+  const cursorIndex = following < 0 ? tokens.length - 1 : following;
+  const frames = queryFrames(tokens);
+  const definedCtes = cteDefs(tokens, engine);
+  const visibleCte = (cte: CteDef) => cursorIndex > cte.close && cursorIndex < cte.scopeEnd;
+
+  async function loadTable(parts: Token[]): Promise<{ names: string[]; detail: string } | null> {
+    if (!scope || !parts.length) return null;
+    let database = selected;
+    let schemaName: string | undefined;
+    let tableName: string | undefined;
+    if (parts.length === 1) {
+      const schemas = await getSchemas(selected);
+      if (!active()) return null;
+      const hits: { schema: string; table: string }[] = [];
+      for (const item of schemas) {
+        const table = named(item.tables, parts[0], engine, (value) => value);
+        if (table) hits.push({ schema: item.name, table });
+      }
+      if (hits.length !== 1) return null;
+      schemaName = hits[0].schema;
+      tableName = hits[0].table;
+    } else if (parts.length === 2 || (parts.length === 3 && engine === "sqlserver")) {
+      if (parts.length === 3) {
+        const found = findDatabase(parts[0]);
+        if (!found) return null;
+        database = found;
+      }
+      const schemas = await getSchemas(database ?? null);
+      if (!active()) return null;
+      const schema = named(schemas, parts[parts.length - 2], engine, (item) => item.name);
+      const table = schema && named(schema.tables, parts[parts.length - 1], engine, (item) => item);
+      if (!schema || !table) return null;
+      schemaName = schema.name;
+      tableName = table;
+    } else return null;
+    if (engine === "sqlserver" && database == null) return null;
+    if (!schemaName || !tableName) return null;
+    const columns = await scope.tableColumns({ database: database ?? null, schema: schemaName, table: tableName }).catch(() => undefined);
+    if (!active() || !columns) return null;
+    return { names: columns, detail: `${schemaName}.${tableName}` };
+  }
+
+  async function resolveFactor(factor: Factor, stack: string[]): Promise<{ names: string[]; detail: string } | null> {
+    if (factor.queryOpen != null && factor.queryClose != null) {
+      const inner = frameInside(frames, factor.queryOpen, factor.queryClose);
+      if (!inner) return null;
+      const names = await selectColumns(inner, stack);
+      if (!active()) return null;
+      return { names, detail: factor.alias ? identText(factor.alias, engine) : "subconsulta" };
+    }
+    const table = factor.table;
+    if (!table?.length) return null;
+    if (table.length === 1) {
+      const cte = [...definedCtes].reverse().find((item) => visibleCte(item) && sameIdent(item.name, table[0], engine));
+      if (cte) return resolveCte(cte, stack);
+    }
+    return loadTable(table);
+  }
+
+  async function resolveCte(cte: CteDef, stack: string[]): Promise<{ names: string[]; detail: string } | null> {
+    const key = lower(identText(cte.name, engine));
+    const detail = identText(cte.name, engine);
+    if (stack.includes(key)) return cte.columns ? { names: cte.columns, detail } : null;
+    if (cte.columns?.length) return { names: cte.columns, detail };
+    const inner = frameInside(frames, cte.open, cte.close);
+    if (!inner) return null;
+    const names = await selectColumns(inner, [...stack, key]);
+    if (!active()) return null;
+    return { names, detail };
+  }
+
+  async function selectColumns(frame: Frame, stack: string[]): Promise<string[]> {
+    if (stack.length > 12 || word(tokens[frame.start]) !== "select") return [];
+    const names: string[] = [];
+    let star = false;
+    const qualified: Token[] = [];
+    for (const item of selectItems(tokens, frame)) {
+      const parsed = outputName(item, engine);
+      if (!parsed) continue;
+      if (parsed.kind === "star") star = true;
+      else if (parsed.kind === "qualified-star") qualified.push(parsed.qualifier);
+      else names.push(parsed.name);
+    }
+    if (star || qualified.length) {
+      const factors = readFactors(tokens, frame, engine);
+      const take = async (factor: Factor) => {
+        const resolved = await resolveFactor(factor, stack);
+        if (resolved) names.push(...resolved.names);
+      };
+      if (star) {
+        for (const factor of factors) await take(factor);
+      }
+      for (const qualifier of qualified) {
+        const matched = factors.filter((factor) => factorMatches(factor, qualifier, engine));
+        if (matched.length === 1) await take(matched[0]);
+      }
+    }
+    return active() ? names : [];
+  }
+
+  /** true quando o qualificador é um alias, tabela, CTE ou subconsulta desta consulta. */
+  async function addScopeColumns(qualifier?: Token) {
+    const frame = enclosingFrame(frames, cursorIndex);
+    if (!frame) return false;
+    const factors = readFactors(tokens, frame, engine);
+    const matched = qualifier ? factors.filter((factor) => factorMatches(factor, qualifier, engine)) : factors;
+    if (qualifier && matched.length !== 1) return matched.length > 1;
+    const seen = new Set<string>();
+    for (const factor of matched) {
+      const resolved = await resolveFactor(factor, []);
+      if (!active()) return true;
+      for (const column of resolved?.names ?? []) {
+        const key = lower(column);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        if (!add("column", column, resolved?.detail)) return true;
+      }
+    }
+    return !!qualifier;
+  }
+
   if (qualifiers.length === 0) {
+    if (!source) await addScopeColumns();
+    if (!active()) return result(left, right);
     const scopes = await getSchemas(selected);
     if (!active()) return result(left, right);
     const keywords = () => {
@@ -325,10 +676,8 @@ export async function completeSql(
     if (source) keywords();
   } else if (qualifiers.length === 1) {
     const qualifier = qualifiers[0];
-    const alias = !source && previous >= 0 ? aliasSource(tokens, previous, qualifier, engine) : undefined;
-    if (alias) {
-      await addColumns(alias);
-    } else {
+    const inferred = !source && await addScopeColumns(qualifier);
+    if (!inferred) {
       const database = engine === "sqlserver" ? findDatabase(qualifier) : undefined;
       const schemas = await getSchemas(selected);
       if (!active()) return result(left, right);

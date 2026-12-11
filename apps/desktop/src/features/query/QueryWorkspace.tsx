@@ -5,8 +5,9 @@ import { createPortal } from "react-dom";
 import { api, errorMessage } from "../../app/api";
 import type { QueryMenuCommand, QueryMenuState } from "../../app/menuCommands";
 import { formatCombo } from "../../app/keybindings";
+import { readTabSession, writeTabSession, type StoredTab } from "./tabSession";
 import { WelcomeHome } from "./WelcomeHome";
-import { formatDuration } from "../../shared/duration";
+import { formatClock, formatDuration } from "../../shared/duration";
 import { Banner, Button, Dialog, Field } from "../../shared/ui";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { bytesToBase64, exportFileName, RESULT_FORMATS, resultToCsv, resultToJson, resultToMarkdown, resultToXlsx, resultToXml, type ResultData, type ResultFormat } from "./exportResult";
@@ -113,6 +114,60 @@ function storedEditorHeight(): number {
   return Number.isFinite(raw) && raw >= EDITOR_MIN ? raw : 220;
 }
 
+function storedFromTab(tab: QueryTab): StoredTab {
+  return {
+    id: tab.id,
+    title: tab.title,
+    sql: tab.sql,
+    connectionId: tab.connectionId,
+    engine: tab.engine,
+    database: tab.database,
+    scriptId: tab.scriptId,
+    scriptName: tab.scriptName,
+    favorite: tab.favorite,
+    filePath: tab.filePath,
+    groupId: tab.groupId,
+    plain: tab.plain,
+  };
+}
+
+function tabFromStored(stored: StoredTab, connections: Connection[]): QueryTab {
+  const connection = connections.find((item) => item.id === stored.connectionId);
+  return {
+    id: stored.id,
+    title: stored.title,
+    sql: stored.sql,
+    connectionId: stored.connectionId,
+    engine: connection?.engine ?? stored.engine,
+    database: stored.database,
+    page: null,
+    pages: [],
+    maximizedQueryId: null,
+    error: null,
+    running: false,
+    scriptId: stored.scriptId,
+    scriptName: stored.scriptName,
+    favorite: stored.favorite,
+    filePath: stored.filePath,
+    groupId: stored.groupId,
+    plain: stored.plain,
+  };
+}
+
+function initialTabs(connections: Connection[], initialConnectionId: string, persistTabs: boolean): { tabs: QueryTab[]; activeId: string } {
+  if (persistTabs) {
+    const session = readTabSession();
+    if (session) {
+      const tabs = session.tabs.map((stored) => tabFromStored(stored, connections));
+      const activeId = tabs.some((tab) => tab.id === session.activeId) ? session.activeId : tabs[0]?.id ?? "";
+      return { tabs, activeId };
+    }
+  }
+  const owner = connections.find((item) => item.id === initialConnectionId);
+  const tab = owner ? blankTab(1, owner) : null;
+  return { tabs: tab ? [tab] : [], activeId: tab?.id ?? "" };
+}
+
 function blankTab(
   index: number,
   connection: Connection,
@@ -166,6 +221,7 @@ export function QueryWorkspace({
   welcomeActions,
   resultsShortcut = "Ctrl+R",
   shortcutsActive,
+  persistTabs = true,
 }: {
   connections: Connection[];
   selectedId: string | null;
@@ -189,13 +245,16 @@ export function QueryWorkspace({
   welcomeActions?: { id: string; label: string; shortcut: string; run: () => void }[];
   resultsShortcut?: string;
   shortcutsActive: boolean;
+  persistTabs?: boolean;
 }) {
-  const [tabs, setTabs] = useState<QueryTab[]>(() => {
-    const owner = connections.find((item) => item.id === initialConnectionId);
-    return owner ? [blankTab(1, owner)] : [];
-  });
-  const [activeId, setActiveId] = useState(() => "");
+  const [opened] = useState(() => initialTabs(connections, initialConnectionId, persistTabs));
+  const [tabs, setTabs] = useState<QueryTab[]>(opened.tabs);
+  const [activeId, setActiveId] = useState(opened.activeId);
   const runs = useRef(new Map<string, { queryId: string; tabId: string; cancellation?: Promise<void> }>());
+  const tabsRef = useRef(tabs);
+  const activeIdRef = useRef(activeId);
+  tabsRef.current = tabs;
+  activeIdRef.current = activeId;
   const openedPendingSql = useRef<PendingSql | null>(null);
   const [confirmSql, setConfirmSql] = useState<{ tabId: string; sql: string; connectionId: string; database: string | null; keyword: string } | null>(null);
   const [saveOpen, setSaveOpen] = useState(false);
@@ -210,6 +269,9 @@ export function QueryWorkspace({
   const [exportOpen, setExportOpen] = useState(false);
   const exportPending = useRef(false);
   const [resultsOpen, setResultsOpen] = useState(true);
+  const runStartedAt = useRef(new Map<string, number>());
+  const [elapsedMs, setElapsedMs] = useState<Record<string, number>>({});
+  const [clock, setClock] = useState(0);
   const [resultView, setResultView] = useState<"results" | "messages">("results");
   const resultId = useId();
   const [editorHeight, setEditorHeight] = useState(storedEditorHeight);
@@ -219,6 +281,7 @@ export function QueryWorkspace({
   const workspaceMenuRef = useRef<HTMLDivElement>(null);
   const [workspaceMenu, setWorkspaceMenu] = useState<{ kind: "editor" | "blank"; x: number; y: number } | null>(null);
   const commandRef = useRef<(command: QueryMenuCommand) => void>(() => undefined);
+  const extraRef = useRef<(id: string) => void>(() => undefined);
   const editorHeightRef = useRef(editorHeight);
   editorHeightRef.current = editorHeight;
   const shortcutRef = useRef({ active: false, blocked: false, run: () => undefined as void });
@@ -243,6 +306,29 @@ export function QueryWorkspace({
   useEffect(() => {
     setActiveId((current) => current || tabs[0]?.id || "");
   }, [tabs]);
+
+  useEffect(() => {
+    if (!persistTabs) return;
+    const timer = window.setTimeout(() => writeTabSession(tabs.map(storedFromTab), activeId), 200);
+    return () => window.clearTimeout(timer);
+  }, [persistTabs, tabs, activeId]);
+
+  useEffect(() => {
+    if (!persistTabs) return;
+    const flush = () => writeTabSession(tabsRef.current.map(storedFromTab), activeIdRef.current);
+    window.addEventListener("beforeunload", flush);
+    return () => {
+      window.removeEventListener("beforeunload", flush);
+      flush();
+    };
+  }, [persistTabs]);
+
+  const runningNow = tabs.some((tab) => tab.running);
+  useEffect(() => {
+    if (!runningNow) return;
+    const timer = window.setInterval(() => setClock((value) => value + 1), 100);
+    return () => window.clearInterval(timer);
+  }, [runningNow]);
 
   useEffect(() => {
     if (!onActiveSessions || !activeId) return;
@@ -468,6 +554,7 @@ export function QueryWorkspace({
     const run: { queryId: string; tabId: string; cancellation?: Promise<void> } = { queryId: "", tabId };
     runs.current.set(connectionId, run);
     patch(tabId, { running: true, error: null, page: null, pages: [], maximizedQueryId: null });
+    runStartedAt.current.set(tabId, performance.now());
     onStatus("Executando…");
     const collected: QueryPage[] = [];
     let step = 0;
@@ -524,6 +611,12 @@ export function QueryWorkspace({
         onStatus(message);
         syncSessions(message);
       } finally {
+        const started = runStartedAt.current.get(tabId);
+        if (started != null) {
+          const spent = performance.now() - started;
+          runStartedAt.current.delete(tabId);
+          setElapsedMs((current) => ({ ...current, [tabId]: spent }));
+        }
         runs.current.delete(connectionId);
         patch(tabId, { running: false });
       }
@@ -741,6 +834,13 @@ export function QueryWorkspace({
     if (closing?.running) {
       return;
     }
+    runStartedAt.current.delete(id);
+    setElapsedMs((current) => {
+      if (!(id in current)) return current;
+      const next = { ...current };
+      delete next[id];
+      return next;
+    });
     setTabs((current) => {
       const next = current.filter((tab) => tab.id !== id);
       if (activeId === id) {
@@ -751,6 +851,11 @@ export function QueryWorkspace({
   }
 
   const page = active?.page ?? null;
+  const startedAt = active ? runStartedAt.current.get(active.id) : undefined;
+  const liveMs = active?.running && startedAt != null ? Math.max(0, performance.now() - startedAt) : null;
+  const shownMs = liveMs ?? (active ? elapsedMs[active.id] : undefined);
+  void clock;
+  const clockLabel = shownMs == null ? null : active?.running ? `Executando · ${formatClock(shownMs)}` : formatClock(shownMs);
   const columnPages = (active?.pages ?? []).filter((item) => item.columns.length > 0);
   const maximizedId = columnPages.some((item) => item.queryId === active?.maximizedQueryId) ? active?.maximizedQueryId ?? null : null;
   const canSave = Boolean(tabConnection && active && active.sql.trim() !== "" && !active.running && !savingScript);
@@ -784,9 +889,41 @@ export function QueryWorkspace({
       default: editorRef.current?.run(command);
     }
   };
+  extraRef.current = (id) => {
+    if (!active || !menuReady) return;
+    if (id === "execute" || id === "execute-ctrl") {
+      askRun();
+      return;
+    }
+    const editorAction: Record<string, string> = {
+      suggest: "editor.action.triggerSuggest",
+      comment: "editor.action.commentLine",
+      uncomment: "editor.action.removeCommentLine",
+      "cursor-above": "editor.action.insertCursorAbove",
+      "cursor-below": "editor.action.insertCursorBelow",
+      "change-all": "editor.action.changeAll",
+      "word-left": "cursorWordLeft",
+      "word-right": "cursorWordRight",
+    };
+    const action = editorAction[id];
+    if (action) {
+      editorRef.current?.trigger(action);
+      return;
+    }
+    if (id.startsWith("grid-export-")) {
+      const kind = id.slice("grid-export-".length);
+      if (RESULT_FORMATS.some((item) => item.kind === kind)) void exportResult(kind as ResultFormat);
+      return;
+    }
+    document.querySelector<HTMLElement>(".result-grid")?.focus();
+  };
   useLayoutEffect(() => {
     if (!onMenuState) return;
-    onMenuState(menuReady ? { canSave, canClose, canExport, resultsOpen, run: (command) => commandRef.current(command) } : null);
+    onMenuState(menuReady ? {
+      canSave, canClose, canExport, resultsOpen,
+      run: (command) => commandRef.current(command),
+      runExtra: (id) => extraRef.current(id),
+    } : null);
     return () => onMenuState(null);
   }, [menuReady, canSave, canClose, canExport, resultsOpen, onMenuState]);
 
@@ -946,6 +1083,9 @@ export function QueryWorkspace({
               onClick={() => setResultsOpen((open) => !open)}
             ><PanelBottom size={14} aria-hidden="true" /></button>
           </div>
+          {!resultsOpen && clockLabel ? (
+            <span className="query-elapsed" role="timer" aria-label="Tempo da consulta">{clockLabel}</span>
+          ) : null}
         </div>
       ) : null}
 
@@ -1048,6 +1188,9 @@ export function QueryWorkspace({
           ) : <p>{active?.running ? "Executando consulta…" : "Nenhuma mensagem da consulta."}</p>}
           {page?.truncated && (active?.pages.length ?? 0) <= 1 ? <p>O resultado foi limitado.</p> : null}
         </div>
+        {clockLabel ? (
+          <footer className="query-elapsed-bar" role="timer" aria-label="Tempo da consulta">{clockLabel}</footer>
+        ) : null}
       </div> : null}
 
       {confirmSql ? (

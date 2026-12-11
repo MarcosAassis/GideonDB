@@ -10,6 +10,7 @@ export interface QueryMenuState {
   canExport: boolean;
   resultsOpen: boolean;
   run: (command: QueryMenuCommand) => void;
+  runExtra?: (id: string) => void;
 }
 
 export type MenuId = "file" | "edit" | "view" | "help";
