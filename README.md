@@ -81,6 +81,8 @@ No Windows, conexões, histórico e scripts ficam em `%APPDATA%\com.gideondb.des
 
 - **Editor e grade:** selecionar intervalos de células e redimensionar colunas. Formatar SQL e dividir o editor ainda não estão disponíveis.
 - **Consulta entre conexões:** join somente leitura entre conexões já abertas, como SQL Server e Oracle. Cada trecho roda no próprio banco e o resultado é juntado no aplicativo.
+- **Extensão:** um pacote para o Cursor e o VS Code, com conexões, catálogo, editor SQL e grade, usando os dados e o host que o aplicativo já guarda.
+- **Favoritos:** colocar a consulta no grupo arrastando ou selecionando, sem o combo de cada item.
 - **Resultados grandes:** reduzir o uso de memória e exportar por fluxo.
 - **Distribuição:** validar ARM64, assinar o instalador com Authenticode e automatizar a publicação de releases e os testes com bancos descartáveis.
 

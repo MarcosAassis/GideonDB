@@ -81,3 +81,9 @@ A confirmação ajuda a evitar cliques acidentais; não é controle de permissõ
 
 ## 14. Consulta entre conexões
 - [ ] Fazer join somente leitura entre conexões já abertas, por exemplo SQL Server com Oracle. Cada trecho roda no próprio motor e o GideonDB junta as linhas em memória, por igualdade de chave. Filtros ficam dentro de cada trecho. Sem transação única, sem índice cruzado e sem gravar de um banco no outro.
+
+## 15. Extensão para o Cursor e o VS Code
+- [ ] Publicar uma extensão única, em `.vsix`, para o Cursor e o VS Code. O painel mostra as conexões e o catálogo já cadastrados, executa SQL e mostra a grade. Reaproveita o SQLite, o cofre de senhas e o host de drivers. O servidor MCP do agente continua só para consulta de leitura.
+
+## 16. Grupos de favoritos
+- [ ] Organizar a consulta favorita no grupo arrastando-a ou selecionando-a, sem o combo que hoje fica em cada item.
