@@ -40,3 +40,16 @@ test("CSV e Excel continuam exportando cabeçalhos e células", () => {
   assert.equal(omitted, 0);
   assert.ok(sheet.includes('<c r="D2" t="inlineStr"><is><t xml:space="preserve">001</t>'));
 });
+
+test("Excel grava código numérico longo como texto e mantém valores curtos como número", () => {
+  const { bytes } = resultToXlsx({
+    columns: ["conta", "debito"].map((name) => ({ name, dataType: "text" })),
+    rows: [["110101001001", "227836"], ["110102001001", "240000000"]],
+  });
+  const sheet = strFromU8(unzipSync(bytes)["xl/worksheets/sheet1.xml"]);
+  assert.ok(sheet.includes('<c r="A2" t="inlineStr"><is><t xml:space="preserve">110101001001</t>'));
+  assert.ok(sheet.includes('<c r="A3" t="inlineStr"><is><t xml:space="preserve">110102001001</t>'));
+  assert.ok(sheet.includes('<c r="B2"><v>227836</v></c>'));
+  assert.ok(sheet.includes('<c r="B3"><v>240000000</v></c>'));
+  assert.match(sheet, /<col min="1" max="1" width="14"/);
+});

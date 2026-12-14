@@ -32,7 +32,7 @@ export function WhatsNew({
         <h2>Novidades da versão {version}</h2>
         <ul className="news-list">
           <li>
-            Na grade, dá para marcar várias células juntas, na horizontal e na vertical. Copiar leva só esse bloco, com ou sem cabeçalhos.
+            No Excel, um código numérico com 12 dígitos ou mais, como uma conta, sai por extenso. 110101001001 deixa de aparecer como 1,10101E+11.
           </li>
         </ul>
         <label className="check-row">

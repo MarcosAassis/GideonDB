@@ -33,6 +33,7 @@ A confirmação ajuda a evitar cliques acidentais; não é controle de permissõ
 - [x] Remover a repetição do nome da conexão e do banco na barra de resultados; os seletores continuam acima do editor.
 - [x] Selecionar células em bloco, para o lado e para baixo, arrastando ou com Shift. Copiar, copiar com cabeçalhos e copiar os cabeçalhos usam só esse bloco.
 - [ ] Redimensionar colunas, ordenar localmente e virtualizar colunas.
+- [x] No Excel, gravar código numérico de 12 dígitos ou mais como texto, para a conta aparecer por extenso em vez de notação científica.
 - [ ] Exportar em fluxo e disponibilizar valores longos completos. A exportação continua usando os dados carregados na grade, e as células preservam o limite atual de exibição.
 - [ ] Separar fluxos do `QueryWorkspace` e adicionar atalhos para comentários, formatação e foco no seletor de banco.
 

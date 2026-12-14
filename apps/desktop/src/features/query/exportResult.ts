@@ -66,19 +66,28 @@ export function resultToXml(page: ResultData): string {
 export function resultToXlsx(page: ResultData): { bytes: Uint8Array; omitted: number } {
   const rows = page.rows.length > EXCEL_ROW_LIMIT ? page.rows.slice(0, EXCEL_ROW_LIMIT) : page.rows;
   const omitted = page.rows.length - rows.length;
+  const widths = page.columns.map((column) => column.name.length);
   const sheetRows = [
     `<row r="1">${page.columns.map((column, index) => textCell(index, 1, column.name)).join("")}</row>`,
   ];
   rows.forEach((row, rowIndex) => {
     const line = rowIndex + 2;
     const cells = page.columns
-      .map((_, index) => dataCell(index, line, row[index] ?? null))
+      .map((_, index) => {
+        const value = row[index] ?? "";
+        if (value.length > widths[index]) widths[index] = value.length;
+        return dataCell(index, line, row[index] ?? null);
+      })
       .filter((cell) => cell !== "")
       .join("");
     sheetRows.push(`<row r="${line}">${cells}</row>`);
   });
+  const columns = widths.map((length, index) => {
+    const width = Math.min(80, Math.max(10, length + 2));
+    return `<col min="${index + 1}" max="${index + 1}" width="${width}" customWidth="1"/>`;
+  }).join("");
   const sheet = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>${sheetRows.join("")}</sheetData></worksheet>`;
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><cols>${columns}</cols><sheetData>${sheetRows.join("")}</sheetData></worksheet>`;
   const bytes = zipSync({
     "[Content_Types].xml": strToU8(CONTENT_TYPES),
     "_rels/.rels": strToU8(ROOT_RELS),
@@ -116,7 +125,9 @@ function dataCell(index: number, row: number, value: string | null): string {
   if (value === null || value === "") {
     return "";
   }
-  if (/^-?(?:0|[1-9]\d*)(?:\.\d+)?$/.test(value)) {
+  // Inteiro de 12 dígitos ou mais vira texto. No formato Geral o Excel mostra
+  // 110101001001 como 1,10101E+11 e, acima de 15 dígitos, ainda perde dígitos.
+  if (/^-?(?:0|[1-9]\d*)(?:\.\d+)?$/.test(value) && !/^-?\d{12,}$/.test(value)) {
     return `<c r="${columnName(index)}${row}"><v>${value}</v></c>`;
   }
   return textCell(index, row, value);
