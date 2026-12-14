@@ -113,7 +113,9 @@ export function singleStatement(sql: string, dialect?: "mysql"): string {
     index += 1;
   }
 
-  if (state !== "code" && !(mysql && state === "line")) {
+  // Comentário de linha no fim do arquivo está completo, mesmo sem a quebra final.
+  // Aspas, cifrão e bloco abertos continuam incompletos.
+  if (state !== "code" && state !== "line") {
     throw new DriverError("INVALID_CONFIG", "A instrução SQL está incompleta.");
   }
   const statement = sql.slice(0, end).trim();

@@ -8,6 +8,15 @@ test("aceita um select com ponto e vírgula e comentário final", () => {
   assert.equal(leadingKeyword("select 1"), "select");
 });
 
+test("comentário de linha no fim do texto não deixa a instrução incompleta", () => {
+  const sql = "select\n*\nfrom dbdwcorporativo.silver_nbs_raz_contabil\n-- group by conta\n-- order by conta";
+  assert.equal(singleStatement(sql), sql);
+  assert.equal(singleStatement("select 1 -- fim"), "select 1 -- fim");
+  assert.equal(singleStatement("select 1; -- fim"), "select 1");
+  assert.throws(() => singleStatement("select 'incompleto"), /incompleta/);
+  assert.throws(() => singleStatement("select 1 /* aberto"), /incompleta/);
+});
+
 test("não trata ponto e vírgula dentro de texto, identificador ou cifrão como outro comando", () => {
   assert.equal(singleStatement("select ';';"), "select ';'");
   assert.equal(singleStatement('select "a;b"'), 'select "a;b"');

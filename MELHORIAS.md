@@ -23,6 +23,7 @@ Checklist atualizado em dezembro de 2026 para a versão 1.0.8. Caixas marcadas i
 
 ## 4. Confirmação e autenticação
 - [x] Pedir confirmação também para `UPDATE`, `MERGE`, chamadas explícitas e operações reconhecidas após uma CTE. O diálogo mostra a conexão e o banco quando disponível. Continua valendo uma instrução SQL por execução.
+- [x] Aceitar comentário de linha no fim da consulta, mesmo sem a quebra de linha final. Aspas e bloco `/*` abertos continuam incompletos.
 - [ ] Acrescentar autenticação com a conta da sessão atual do Windows. O modo existente usa NTLM via SSPI com a conta informada e senha no cofre.
 
 A confirmação ajuda a evitar cliques acidentais; não é controle de permissões. No Oracle e no SQL Server, a opção somente leitura filtra operações reconhecidas no cliente. As permissões do login no servidor continuam sendo a proteção contra gravação.

@@ -32,7 +32,7 @@ export function WhatsNew({
         <h2>Novidades da versão {version}</h2>
         <ul className="news-list">
           <li>
-            No Excel, um código numérico com 12 dígitos ou mais, como uma conta, sai por extenso. 110101001001 deixa de aparecer como 1,10101E+11.
+            Um comentário no fim da consulta deixa de aparecer como instrução incompleta.
           </li>
         </ul>
         <label className="check-row">
