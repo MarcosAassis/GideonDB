@@ -1,6 +1,6 @@
 # Melhorias do GideonDB
 
-Checklist atualizado em dezembro de 2026 para a versão 1.0.8. Caixas marcadas indicam código implementado ou comportamento já existente e confirmado. A validação com uma instância descartável de SQL Server está separada da implementação do teste.
+Checklist atualizado em dezembro de 2026 para a versão 1.0.9. Caixas marcadas indicam código implementado ou comportamento já existente e confirmado. A validação com uma instância descartável de SQL Server está separada da implementação do teste.
 
 ## 1. Resultado e sessões
 - [x] Entregar a primeira página do SQL Server antes de receber o resultado completo. O driver executa o SQL diretamente, pausa a leitura no fim de cada página e retoma quando o cliente pede a seguinte. Não há limite total de 1000 linhas.
@@ -88,11 +88,14 @@ A confirmação ajuda a evitar cliques acidentais; não é controle de permissõ
 ## 15. Versão 1.0.8
 - [x] No Excel, gravar código numérico de 12 dígitos ou mais como texto, para a conta aparecer por extenso em vez de notação científica.
 
-## 16. Consulta entre conexões
+## 16. Versão 1.0.9
+- [x] Aceitar comentário de linha no fim da consulta, mesmo sem a quebra de linha final. Aspas e bloco `/*` abertos continuam incompletos.
+
+## 17. Consulta entre conexões
 - [ ] Fazer join somente leitura entre conexões já abertas, por exemplo SQL Server com Oracle. Cada trecho roda no próprio motor e o GideonDB junta as linhas em memória, por igualdade de chave. Filtros ficam dentro de cada trecho. Sem transação única, sem índice cruzado e sem gravar de um banco no outro.
 
-## 17. Extensão para o Cursor e o VS Code
+## 18. Extensão para o Cursor e o VS Code
 - [ ] Publicar uma extensão única, em `.vsix`, para o Cursor e o VS Code. O painel mostra as conexões e o catálogo já cadastrados, executa SQL e mostra a grade. Reaproveita o SQLite, o cofre de senhas e o host de drivers. O servidor MCP do agente continua só para consulta de leitura.
 
-## 18. Grupos de favoritos
+## 19. Grupos de favoritos
 - [ ] Organizar a consulta favorita no grupo arrastando-a ou selecionando-a, sem o combo que hoje fica em cada item.
