@@ -222,6 +222,7 @@ export function QueryWorkspace({
   resultsShortcut = "Ctrl+R",
   nextQueryShortcut = "Ctrl+Tab",
   previousQueryShortcut = "Ctrl+Shift+Tab",
+  closeQueryShortcut = "Ctrl+W",
   shortcutsActive,
   persistTabs = true,
 }: {
@@ -248,6 +249,7 @@ export function QueryWorkspace({
   resultsShortcut?: string;
   nextQueryShortcut?: string;
   previousQueryShortcut?: string;
+  closeQueryShortcut?: string;
   shortcutsActive: boolean;
   persistTabs?: boolean;
 }) {
@@ -371,7 +373,8 @@ export function QueryWorkspace({
       const combo = formatCombo(event);
       const forward = Boolean(nextQueryShortcut) && combo === nextQueryShortcut;
       const backward = Boolean(previousQueryShortcut) && combo === previousQueryShortcut;
-      if (!forward && !backward) return;
+      const close = Boolean(closeQueryShortcut) && combo === closeQueryShortcut;
+      if (!forward && !backward && !close) return;
       const shortcut = shortcutRef.current;
       if (!shortcut.active || shortcut.blocked ||
           document.querySelector(".top-menu-popup, .top-palette, [aria-modal=true]")) {
@@ -379,11 +382,12 @@ export function QueryWorkspace({
       }
       event.preventDefault();
       event.stopPropagation();
-      showTabRef.current(forward ? 1 : -1);
+      if (close) commandRef.current("close-query");
+      else showTabRef.current(forward ? 1 : -1);
     }
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [nextQueryShortcut, previousQueryShortcut]);
+  }, [nextQueryShortcut, previousQueryShortcut, closeQueryShortcut]);
 
   useEffect(() => {
     if (!pendingSql || openedPendingSql.current === pendingSql) {
@@ -987,6 +991,15 @@ export function QueryWorkspace({
                 title={[tab.title, name, tab.database, tab.running ? "Executando" : connected ? "Conectado" : "Desconectado"].filter(Boolean).join(" · ")}
                 onClick={() => setActiveId(tab.id)}
                 onKeyDown={(event) => {
+                  if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.repeat) {
+                    const key = event.key.toLowerCase();
+                    if (key === "z" || key === "y") {
+                      event.preventDefault();
+                      event.stopPropagation();
+                      editorRef.current?.run(key === "y" || event.shiftKey ? "redo" : "undo");
+                      return;
+                    }
+                  }
                   if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
                   event.preventDefault();
                   const target = event.key === "Home" ? 0 : event.key === "End" ? tabs.length - 1
@@ -1128,8 +1141,9 @@ export function QueryWorkspace({
       {active ? (
         <div className={resultsOpen ? "sql-editor-slot" : "sql-editor-slot fill"} style={resultsOpen ? { height: editorHeight } : undefined}>
           <SqlEditor
-            key={active.id}
             ref={editorRef}
+            modelId={active.id}
+            retainedModelIds={tabs.map((tab) => tab.id).join("\n")}
             value={active.sql}
             language={active.plain ? "plaintext" : "sql"}
             engine={active.engine}

@@ -547,6 +547,7 @@ function Shell() {
             resultsShortcut={shortcutFor("toggle-results", overrides)}
             nextQueryShortcut={shortcutFor("next-query", overrides)}
             previousQueryShortcut={shortcutFor("previous-query", overrides)}
+            closeQueryShortcut={shortcutFor("close-query", overrides)}
           />
         </div>
       </main>

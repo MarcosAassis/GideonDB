@@ -55,7 +55,7 @@ export const KEY_COMMANDS: KeyCommand[] = [
   { id: "open-folder", label: "Abrir a pasta", defaultShortcut: "Ctrl+K Ctrl+O", scope: "window" },
   { id: "open-recent", label: "Abrir recente", defaultShortcut: "", scope: "window" },
   { id: "save-script", label: "Salvar script", defaultShortcut: "Ctrl+S", scope: "window" },
-  { id: "close-query", label: "Fechar aba", defaultShortcut: "", scope: "window" },
+  { id: "close-query", label: "Fechar aba", defaultShortcut: "Ctrl+W", scope: "window" },
   { id: "next-query", label: "Próxima consulta", defaultShortcut: "Ctrl+Tab", scope: "window" },
   { id: "previous-query", label: "Consulta anterior", defaultShortcut: "Ctrl+Shift+Tab", scope: "window" },
   { id: "palette", label: "Mostrar todos os comandos", defaultShortcut: "Ctrl+Shift+P", scope: "window" },

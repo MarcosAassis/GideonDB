@@ -75,6 +75,35 @@ function cellKey(value: string | null) {
   return value == null ? NULL_KEY : value;
 }
 
+function numericValue(value: string | null): number | null {
+  if (value == null) return null;
+  const text = value.trim();
+  if (/^-?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(text)) {
+    const number = Number(text);
+    return Number.isFinite(number) ? number : null;
+  }
+  if (/^-?\d{1,3}(?:\.\d{3})+(?:,\d+)?$/.test(text) || /^-?\d+,\d+$/.test(text)) {
+    const number = Number(text.replaceAll(".", "").replace(",", "."));
+    return Number.isFinite(number) ? number : null;
+  }
+  return null;
+}
+
+function selectionSummary(rowCount: number, values: (string | null)[]): string {
+  const rows = `${rowCount.toLocaleString("pt-BR")} ${rowCount === 1 ? "linha" : "linhas"}`;
+  let sum = 0;
+  let numeric = 0;
+  for (const value of values) {
+    const number = numericValue(value);
+    if (number === null) continue;
+    sum += number;
+    numeric += 1;
+  }
+  if (!numeric) return rows;
+  const format = (number: number) => number.toLocaleString("pt-BR", { maximumFractionDigits: 6 });
+  return `${rows} · Soma ${format(sum)} · Média ${format(sum / numeric)}`;
+}
+
 function collectDistinct(rows: (string | null)[][], column: number) {
   const seen = new Set<string>();
   const values: DistinctValue[] = [];
@@ -496,6 +525,17 @@ function ResultGridView({ page, onExport, maximized = false, onToggleMaximize }:
     closeContext(true);
   }
 
+  function selectColumn(column: number) {
+    if (!total) return;
+    table.current?.ownerDocument.getSelection()?.removeAllRanges();
+    const anchor = { row: 0, column };
+    const focus = { row: total - 1, column };
+    setSelection({ kind: "block", anchor, focus });
+    setCursor(anchor);
+    setNotice(selectionSummary(total, visibleRows().map((row) => row[column])));
+    table.current?.focus({ preventScroll: true });
+  }
+
   function chooseRow(row: number) {
     table.current?.ownerDocument.getSelection()?.removeAllRanges();
     setSelection({ kind: "row", row });
@@ -563,6 +603,26 @@ function ResultGridView({ page, onExport, maximized = false, onToggleMaximize }:
       copyItem("Copiar cabeçalhos", "Ctrl+Shift+H", "headers"),
     ];
   }
+
+  const summary = useMemo(() => {
+    if (!total || !columnCount || selection === null) return "";
+    if (selection === "all") {
+      const values: (string | null)[] = [];
+      for (const row of visibleRows()) values.push(...row);
+      return selectionSummary(total, values);
+    }
+    const selectedRow = rowOf(selection);
+    if (selectedRow !== null) return selectionSummary(1, page.rows[sourceRow(selectedRow)] ?? []);
+    const block = blockOf(selection);
+    if (!block) return "";
+    const { rowStart, rowEnd, columnStart, columnEnd } = blockBounds(block);
+    const values: (string | null)[] = [];
+    for (let row = rowStart; row <= rowEnd; row += 1) {
+      const source = page.rows[sourceRow(row)];
+      for (let column = columnStart; column <= columnEnd; column += 1) values.push(source?.[column] ?? null);
+    }
+    return selectionSummary(rowEnd - rowStart + 1, values);
+  }, [selection, total, columnCount, page.rows, matches]);
 
   const visibleSelectedCount = draft
     ? visibleDraftValues.reduce((count, item) => count + (draft.selected.has(item.key) ? 1 : 0), 0)
@@ -668,6 +728,11 @@ function ResultGridView({ page, onExport, maximized = false, onToggleMaximize }:
               </th>
               {page.columns.map((column, index) => {
                 const filtered = columnFilters.has(index);
+                const block = blockOf(selection);
+                const bounds = block ? blockBounds(block) : null;
+                const columnSelected = Boolean(bounds && total > 0
+                  && bounds.columnStart === index && bounds.columnEnd === index
+                  && bounds.rowStart === 0 && bounds.rowEnd === total - 1);
                 return (
                   <th
                     key={index}
@@ -675,18 +740,33 @@ function ResultGridView({ page, onExport, maximized = false, onToggleMaximize }:
                     aria-sort={sort?.column === index ? sort.direction : undefined}
                     data-filtered={filtered ? "" : undefined}
                   >
-                    <button
-                      className="result-column"
-                      type="button"
-                      aria-label={`Filtrar coluna ${column.name}`}
-                      title={`${column.name} · ${column.dataType}`}
-                      aria-haspopup="dialog"
-                      aria-expanded={context?.column === index}
-                      onClick={(event) => openColumnFilter(index, event.currentTarget)}
-                    >
-                      <span>{column.name}</span>
-                      <ChevronDown size={12} aria-hidden="true" />
-                    </button>
+                    <div className="result-column">
+                      <button
+                        className="result-column-select"
+                        type="button"
+                        aria-pressed={columnSelected}
+                        aria-label={`Selecionar coluna ${column.name}`}
+                        title={`${column.name} · ${column.dataType}`}
+                        disabled={!total}
+                        onClick={() => {
+                          if (context) closeContext(false);
+                          selectColumn(index);
+                        }}
+                      >
+                        <span>{column.name}</span>
+                      </button>
+                      <button
+                        className="result-column-menu"
+                        type="button"
+                        aria-label={`Abrir menu da coluna ${column.name}`}
+                        title="Filtrar e ordenar"
+                        aria-haspopup="dialog"
+                        aria-expanded={context?.column === index}
+                        onClick={(event) => openColumnFilter(index, event.currentTarget)}
+                      >
+                        <ChevronDown size={12} aria-hidden="true" />
+                      </button>
+                    </div>
                   </th>
                 );
               })}
@@ -739,6 +819,7 @@ function ResultGridView({ page, onExport, maximized = false, onToggleMaximize }:
           </tbody>
         </table>
       </div>
+      {summary ? <p className="result-grid-summary">{summary}</p> : null}
       <div className="result-grid-rail" role="group" aria-label="Ferramentas da grade">
         {onToggleMaximize ? (
           <button

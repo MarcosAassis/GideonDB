@@ -45,6 +45,7 @@ export function ConnectionsView({
   resultsShortcut,
   nextQueryShortcut,
   previousQueryShortcut,
+  closeQueryShortcut,
 }: {
   settings: AppSettings;
   onStatus: (text: string) => void;
@@ -74,6 +75,7 @@ export function ConnectionsView({
   resultsShortcut?: string;
   nextQueryShortcut?: string;
   previousQueryShortcut?: string;
+  closeQueryShortcut?: string;
 }) {
   const pushToast = useToast();
   const [groups, setGroups] = useState<ConnectionGroup[]>([]);
@@ -655,6 +657,7 @@ export function ConnectionsView({
               resultsShortcut={resultsShortcut}
               nextQueryShortcut={nextQueryShortcut}
               previousQueryShortcut={previousQueryShortcut}
+              closeQueryShortcut={closeQueryShortcut}
               shortcutsActive={visible && mode.type === "detail"}
             />
           </div>

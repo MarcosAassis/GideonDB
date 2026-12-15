@@ -15,10 +15,11 @@ Checklist atualizado em dezembro de 2026 para a versão 1.0.10. Caixas marcadas 
 - [x] Restaurar abas não salvas após fechar e reabrir o aplicativo. O SQL, a conexão, o banco e a aba ativa voltam; o resultado da grade não é guardado.
 - [x] Ao abrir a consulta, o cursor já fica no editor, sem precisar clicar no texto.
 - [x] Uma nova aba repete a conexão e o banco da consulta que está aberta.
-- [x] `Ctrl+Tab` vai para a próxima consulta aberta e `Ctrl+Shift+Tab` volta para a anterior.
+- [x] `Ctrl+W` fecha a aba atual. `Ctrl+Tab` vai para a próxima consulta aberta e `Ctrl+Shift+Tab` volta para a anterior.
 - [x] Fechar sozinho aspas, parênteses, colchetes e chaves. Com texto selecionado, o par envolve a seleção.
 - [x] Colorir cada nível de parêntese, colchete e chave. O par aberto e o fechado usam a mesma cor; o que ficou sem par fica vermelho.
 - [x] Enter mantém o recuo da linha. Dentro de parêntese, colchete ou chave, a linha nova continua nesse nível em vez de voltar para a margem esquerda.
+- [x] Desfazer e refazer ficam na aba em que a alteração foi feita. Trocar de consulta não apaga esse histórico nem altera as outras abas.
 
 ## 3. Autocomplete
 - [x] Usar palavras por motor, filtrar por prefixo e limitar a lista de sugestões.
@@ -39,6 +40,7 @@ A confirmação ajuda a evitar cliques acidentais; não é controle de permissõ
 - [x] Mostrar na paleta de comandos e na configuração de atalhos os atalhos da execução, do editor e da grade. Executar continua em F5 e Ctrl+Enter.
 - [x] Remover a repetição do nome da conexão e do banco na barra de resultados; os seletores continuam acima do editor.
 - [x] Selecionar células em bloco, para o lado e para baixo, arrastando ou com Shift. Copiar, copiar com cabeçalhos e copiar os cabeçalhos usam só esse bloco.
+- [x] Clicar no nome da coluna seleciona os dados dela e mostra quantidade de linhas, soma e média. O menu de filtro e ordenação abre só na seta.
 - [ ] Redimensionar colunas, ordenar localmente e virtualizar colunas.
 - [x] No Excel, gravar código numérico de 12 dígitos ou mais como texto, para a conta aparecer por extenso em vez de notação científica.
 - [ ] Exportar em fluxo e disponibilizar valores longos completos. A exportação continua usando os dados carregados na grade, e as células preservam o limite atual de exibição.

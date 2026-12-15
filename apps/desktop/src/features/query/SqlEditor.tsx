@@ -5,6 +5,9 @@ import type { CatalogScope } from "./catalogScope";
 import { enterInsertion } from "./indentEnter";
 import { currentEditorTheme, ensureMonaco, setEditorContext, type SqlCodeEditor } from "./monaco";
 
+type SqlModel = ReturnType<SqlCodeEditor["getModel"]> & object;
+type SqlView = NonNullable<ReturnType<SqlCodeEditor["saveViewState"]>>;
+
 export interface SqlEditorHandle {
   run: (command: SqlEditCommand) => void;
   trigger: (action: string) => void;
@@ -20,6 +23,8 @@ const editorCommands = {
 };
 
 export function SqlEditor({
+  modelId = "editor",
+  retainedModelIds,
   value,
   onChange,
   onRun,
@@ -31,6 +36,8 @@ export function SqlEditor({
   autoFocus = true,
   ref,
 }: {
+  modelId?: string;
+  retainedModelIds?: string;
   value: string;
   onChange: (sql: string) => void;
   onRun: () => void;
@@ -44,6 +51,9 @@ export function SqlEditor({
 }) {
   const host = useRef<HTMLDivElement>(null);
   const instance = useRef<SqlCodeEditor>(null);
+  const models = useRef(new Map<string, SqlModel>());
+  const viewStates = useRef(new Map<string, SqlView>());
+  const attachedId = useRef<string | null>(null);
   const context = useMemo(() => ({ engine, database, catalog, scope: catalogScope }), [engine, database, catalog, catalogScope]);
   const onChangeRef = useRef(onChange);
   const onRunRef = useRef(onRun);
@@ -85,9 +95,11 @@ export function SqlEditor({
       return;
     }
     const monaco = ensureMonaco();
+    const model = monaco.editor.createModel(value, language);
+    models.current.set(modelId, model);
+    attachedId.current = modelId;
     const editor: SqlCodeEditor = monaco.editor.create(node, {
-      value,
-      language,
+      model,
       contextmenu: false,
       theme: currentEditorTheme(),
       minimap: { enabled: false },
@@ -181,11 +193,54 @@ export function SqlEditor({
       cursorWatch?.disconnect();
       instance.current = null;
       subscription.dispose();
+      editor.setModel(null);
+      for (const item of models.current.values()) item.dispose();
+      models.current.clear();
+      viewStates.current.clear();
+      attachedId.current = null;
       editor.dispose();
     };
-    // O valor inicial entra na criação. Trocar de aba recria o editor pela key.
+    // O editor vive enquanto a área de consulta está aberta. Cada aba guarda o próprio modelo.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  useLayoutEffect(() => {
+    const editor = instance.current;
+    if (!editor) return;
+    const monaco = ensureMonaco();
+    const previous = attachedId.current;
+    if (previous && previous !== modelId) {
+      const state = editor.saveViewState();
+      if (state) viewStates.current.set(previous, state);
+    }
+    let model = models.current.get(modelId);
+    if (!model || model.isDisposed()) {
+      model = monaco.editor.createModel(value, language);
+      models.current.set(modelId, model);
+    } else {
+      if (model.getLanguageId() !== language) monaco.editor.setModelLanguage(model, language);
+      if (model.getValue() !== value) model.setValue(value);
+    }
+    if (editor.getModel() !== model) {
+      editor.setModel(model);
+      const state = viewStates.current.get(modelId);
+      if (state) editor.restoreViewState(state);
+      else editor.setPosition({ lineNumber: 1, column: 1 });
+      if (autoFocus && !host.current?.closest(".is-hidden") && !document.querySelector("[aria-modal='true']")) {
+        const current = document.activeElement;
+        if (!(current instanceof HTMLElement && current.getAttribute("role") === "tab")) editor.focus();
+      }
+    }
+    attachedId.current = modelId;
+    const live = new Set((retainedModelIds ?? modelId).split("\n").filter(Boolean));
+    live.add(modelId);
+    for (const [id, item] of models.current) {
+      if (live.has(id) || item.isDisposed()) continue;
+      viewStates.current.delete(id);
+      models.current.delete(id);
+      item.dispose();
+    }
+  }, [autoFocus, language, modelId, retainedModelIds, value]);
 
   useLayoutEffect(() => {
     if (instance.current) setEditorContext(instance.current, context);

@@ -1112,7 +1112,7 @@ button:disabled { cursor: not-allowed; }
   min-height: 0;
   min-width: 0;
   display: grid;
-  grid-template: minmax(0, 1fr) / minmax(0, 1fr) 29px;
+  grid-template: minmax(0, 1fr) auto / minmax(0, 1fr) 29px;
 }
 .result-grid-instructions {
   position: absolute;
@@ -1148,16 +1148,46 @@ button:disabled { cursor: not-allowed; }
 .result-grid thead button {
   border: 0;
   background: transparent;
-  width: 100%;
   min-height: 22px;
   padding: 0 6px;
 }
+.result-grid thead .row-index button { width: 100%; }
 .result-grid thead button:hover, .result-grid thead button[aria-expanded="true"] { background: var(--accent-soft); }
-.result-column { display: flex; align-items: center; justify-content: space-between; gap: 7px; }
-.result-column span { overflow: hidden; text-overflow: ellipsis; }
-.result-column svg { flex: none; color: var(--text-muted); }
-.result-grid th[aria-sort] .result-column svg,
-.result-grid th[data-filtered] .result-column svg { color: var(--accent); }
+.result-column { display: flex; align-items: stretch; width: 100%; }
+.result-column-select {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  text-align: left;
+}
+.result-column-select span { overflow: hidden; text-overflow: ellipsis; }
+.result-column-menu {
+  flex: none;
+  width: 22px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+}
+.result-column-menu svg { color: var(--text-muted); }
+.result-grid th[aria-sort] .result-column-menu svg,
+.result-grid th[data-filtered] .result-column-menu svg { color: var(--accent); }
+.result-column-select[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--accent) 24%, var(--bg-raised));
+}
+.result-grid-summary {
+  grid-area: 2 / 1;
+  margin: 0;
+  padding: 4px 10px;
+  border-top: 1px solid var(--line);
+  background: var(--bg-raised);
+  color: var(--text);
+  font: 12px var(--mono);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .result-grid .row-index {
   position: sticky;
   left: 0;

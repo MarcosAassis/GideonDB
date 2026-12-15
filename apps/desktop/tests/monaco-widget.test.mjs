@@ -46,6 +46,27 @@ const fixture = `
       onRun: () => { throw new Error("O teste não deve executar SQL"); },
     })));
   };
+  window.showModel = (modelId, value, retained) => {
+    window.sql = value;
+    flushSync(() => root.render(h(SqlEditor, {
+      key: "held-editor",
+      modelId,
+      retainedModelIds: retained,
+      engine: "sqlserver",
+      value,
+      database: null,
+      catalog: null,
+      onChange: (sql) => { window.sql = sql; },
+      onRun: () => { throw new Error("O teste não deve executar SQL"); },
+    })));
+  };
+  window.editorSql = () => ensureMonaco().editor.getEditors().at(-1).getValue();
+  window.undoEditor = () => {
+    const editor = ensureMonaco().editor.getEditors().at(-1);
+    editor.focus();
+    editor.trigger("keyboard", "undo", null);
+    return editor.getValue();
+  };
   window.typeChar = (text) => {
     const editor = ensureMonaco().editor.getEditors().at(-1);
     editor.trigger("keyboard", "type", { text });
@@ -280,6 +301,24 @@ test("SqlEditor: sugestões reais do Monaco em Chromium local, sem backend", {
     assert.equal(await pressEnter("    select 1", 1, 13), "    select 1\n    |");
     assert.equal(await pressEnter("with q as (\nselect 1", 2, 9), "with q as (\nselect 1\n  |");
     assert.equal(await pressEnter("    select ()", 1, 13), "    select (\n      |\n    )");
+  });
+
+  await t.test("desfazer fica na aba em que o texto foi alterado", async () => {
+    await evaluate("window.showModel('a', '', 'a\\nb')");
+    await evaluate("window.typeChar('nota')");
+    const first = await evaluate("window.editorSql()");
+    await evaluate(`window.showModel('b', 'outra', 'a\\nb')`);
+    await evaluate("window.typeChar('x')");
+    const second = await evaluate("window.editorSql()");
+    await evaluate(`window.showModel('a', ${JSON.stringify(first)}, 'a\\nb')`);
+    const undone = await evaluate("window.undoEditor()");
+    assert.notEqual(undone, first, "Ctrl+Z não desfez a consulta que voltou a ficar ativa");
+    await evaluate(`window.showModel('b', ${JSON.stringify(second)}, 'a\\nb')`);
+    assert.equal(await evaluate("window.editorSql()"), second, "Desfazer a primeira consulta alterou a segunda");
+    const otherUndone = await evaluate("window.undoEditor()");
+    assert.notEqual(otherUndone, second, "Ctrl+Z não desfez a segunda consulta");
+    await evaluate(`window.showModel('a', ${JSON.stringify(undone)}, 'a\\nb')`);
+    assert.equal(await evaluate("window.editorSql()"), undone, "Desfazer a segunda consulta alterou a primeira");
   });
 
   await t.test("cada nível de parêntese, colchete e chave tem uma cor e o que sobra fica vermelho", async () => {

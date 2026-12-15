@@ -48,7 +48,18 @@ const fixture = `
   window.rowNumbers = () => [...grid().querySelectorAll('tbody th[scope="row"]')].map((cell) => Number(cell.textContent));
   window.tool = (label) => document.querySelector('.result-grid-rail [aria-label="' + label + '"]');
   window.choose = (label) => [...document.querySelectorAll('[role=menuitem]')].find((item) => item.firstChild.textContent.trim() === label).click();
-  window.openColumnFilter = (index = 0) => grid().querySelectorAll('.result-column')[index].click();
+  window.openColumnFilter = (index = 0) => grid().querySelectorAll('.result-column-menu')[index].click();
+  window.mountNumbers = () => {
+    flushSync(() => root.render(h(ResultGrid, {
+      page: {
+        queryId: "nums",
+        offset: 0,
+        columns: [{ name: "valor", dataType: "numeric" }, { name: "nome", dataType: "text" }],
+        rows: [["10.5", "a"], ["2", "b"], [null, "c"], ["texto", "d"]],
+      },
+      onExport: () => {},
+    })));
+  };
   window.filterPanel = () => document.querySelector('.result-column-filter');
   window.filterSearch = (text) => {
     const field = filterPanel().querySelector('input[type="search"]');
@@ -372,5 +383,19 @@ test("cópia acessível e filtro na grade virtualizada, sem backend", {
       ["xml", ["ALVO 912", "ALVO 41"]],
       ["xlsx", ["ALVO 912", "ALVO 41"]],
     ]);
+  });
+
+  await t.test("clicar no nome seleciona a coluna e a seta abre o menu", async () => {
+    await evaluate("mountNumbers()");
+    await evaluate("grid().querySelector('.result-column-select').click()");
+    assert.equal(await evaluate("!!document.querySelector('.result-column-filter')"), false);
+    assert.equal(await evaluate("grid().querySelectorAll('td[data-selected]').length"), 4);
+    assert.equal(await evaluate("grid().querySelector('.result-column-select').getAttribute('aria-pressed')"), "true");
+    assert.equal(await evaluate("document.querySelector('.result-grid-summary').textContent"), "4 linhas · Soma 12,5 · Média 6,25");
+    await evaluate("grid().querySelectorAll('.result-column-select')[1].click()");
+    assert.equal(await evaluate("document.querySelector('.result-grid-summary').textContent"), "4 linhas");
+    await evaluate("grid().querySelector('.result-column-menu').click()");
+    assert.equal(await evaluate("!!document.querySelector('.result-column-filter')"), true);
+    assert.equal(await evaluate("grid().querySelectorAll('.result-column-select')[1].getAttribute('aria-pressed')"), "true");
   });
 });

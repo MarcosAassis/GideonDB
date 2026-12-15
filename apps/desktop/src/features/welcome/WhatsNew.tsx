@@ -31,12 +31,9 @@ export function WhatsNew({
       >
         <h2>Novidades da versão {version}</h2>
         <ul className="news-list">
-          <li>Ao abrir a consulta, o cursor já fica no editor.</li>
-          <li>Uma nova aba repete a conexão e o banco da consulta que está aberta.</li>
-          <li>Ctrl+Tab passa para a próxima consulta aberta e Ctrl+Shift+Tab volta para a anterior.</li>
-          <li>Aspas, parênteses, colchetes e chaves fecham sozinhos. Com texto selecionado, o par envolve a seleção.</li>
-          <li>Cada nível de parêntese, colchete e chave tem uma cor. O que abre e o que fecha usam a mesma, e o que ficou sem par fica vermelho.</li>
-          <li>Enter mantém o recuo da linha. Dentro de um parêntese, colchete ou chave, a linha nova continua nesse nível.</li>
+          <li>Desfazer e refazer ficam na aba em que a alteração foi feita. Trocar de consulta não apaga esse histórico nem altera as outras abas.</li>
+          <li>Clicar no nome da coluna seleciona os dados dela e mostra a quantidade de linhas, a soma e a média. A seta ao lado abre o menu para filtrar e ordenar.</li>
+          <li>Ctrl+W fecha a aba atual.</li>
         </ul>
         <label className="check-row">
           <input type="checkbox" checked={dismiss} onChange={(event) => setDismiss(event.target.checked)} />

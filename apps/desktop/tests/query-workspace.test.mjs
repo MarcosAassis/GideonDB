@@ -617,6 +617,10 @@ test("QueryWorkspace: execução e cancelamento isolados por conexão", {
   await waitFor(queryCount, (count) => count === 2, "A segunda consulta não abriu uma nova aba");
   await menuClick("Arquivo", "Fechar aba");
   await waitFor(queryCount, (count) => count === 1, "Arquivo → Fechar aba não funcionou");
+  await menuClick("Arquivo", "Nova consulta");
+  await waitFor(queryCount, (count) => count === 2, "A consulta para o teste de Ctrl+W não abriu");
+  await evaluate("window.dispatchEvent(new KeyboardEvent('keydown', { key: 'w', code: 'KeyW', ctrlKey: true, bubbles: true, cancelable: true }))");
+  await waitFor(queryCount, (count) => count === 1, "Ctrl+W não fechou a aba atual");
   await menuClick("Editar", "Localizar no editor");
   await waitFor(() => evaluate("!!document.querySelector('.find-widget.visible')"), Boolean, "O comando Localizar não abriu a busca do editor");
   await send("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
@@ -687,8 +691,12 @@ test("QueryWorkspace: execução e cancelamento isolados por conexão", {
     (text) => text.includes("F5") && text.includes("Ctrl+Enter") && text.includes("Ctrl+Espaço") && text.includes("Comentar linha") && text.includes("Salvar grade como CSV"),
     "A configuração não listou os atalhos existentes",
   );
-  await evaluate("window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))");
-  await waitFor(() => evaluate("document.querySelector('[role=dialog]') === null"), Boolean, "O diálogo de atalhos não fechou");
+  await evaluate("window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))");
+  await waitFor(
+    () => evaluate("document.querySelector('[role=dialog][aria-label=\"Atalhos de teclado\"]') === null"),
+    Boolean,
+    "O diálogo de atalhos não fechou",
+  );
 
   await evaluate("window.dispatchEvent(new KeyboardEvent('keydown', { key: 'p', ctrlKey: true, shiftKey: true, cancelable: true }))");
   await waitFor(() => evaluate("document.activeElement?.getAttribute('role')"), (role) => role === "combobox", "Ctrl+Shift+P não focou a paleta");
