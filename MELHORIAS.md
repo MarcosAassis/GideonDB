@@ -1,6 +1,6 @@
 # Melhorias do GideonDB
 
-Checklist atualizado em dezembro de 2026 para a versão 1.0.10. Caixas marcadas indicam código implementado ou comportamento já existente e confirmado. A validação com uma instância descartável de SQL Server está separada da implementação do teste.
+Checklist atualizado em dezembro de 2026 para a versão 1.0.11. Caixas marcadas indicam código implementado ou comportamento já existente e confirmado. A validação com uma instância descartável de SQL Server está separada da implementação do teste.
 
 ## 1. Resultado e sessões
 - [x] Entregar a primeira página do SQL Server antes de receber o resultado completo. O driver executa o SQL diretamente, pausa a leitura no fim de cada página e retoma quando o cliente pede a seguinte. Não há limite total de 1000 linhas.
@@ -107,11 +107,16 @@ A confirmação ajuda a evitar cliques acidentais; não é controle de permissõ
 - [x] Colorir cada nível de parêntese, colchete e chave. O par aberto e o fechado usam a mesma cor; o que ficou sem par fica vermelho.
 - [x] Enter mantém o recuo da linha. Dentro de parêntese, colchete ou chave, a linha nova continua nesse nível em vez de voltar para a margem esquerda.
 
-## 18. Consulta entre conexões
+## 18. Versão 1.0.11
+- [x] Desfazer e refazer ficam na aba em que a alteração foi feita. Trocar de consulta não apaga esse histórico nem altera as outras abas.
+- [x] Clicar no nome da coluna seleciona os dados dela e mostra quantidade de linhas, soma e média. O menu de filtro e ordenação abre só na seta.
+- [x] `Ctrl+W` fecha a aba atual.
+
+## 19. Consulta entre conexões
 - [ ] Fazer join somente leitura entre conexões já abertas, por exemplo SQL Server com Oracle. Cada trecho roda no próprio motor e o GideonDB junta as linhas em memória, por igualdade de chave. Filtros ficam dentro de cada trecho. Sem transação única, sem índice cruzado e sem gravar de um banco no outro.
 
-## 19. Extensão para o Cursor e o VS Code
+## 20. Extensão para o Cursor e o VS Code
 - [ ] Publicar uma extensão única, em `.vsix`, para o Cursor e o VS Code. O painel mostra as conexões e o catálogo já cadastrados, executa SQL e mostra a grade. Reaproveita o SQLite, o cofre de senhas e o host de drivers. O servidor MCP do agente continua só para consulta de leitura.
 
-## 20. Grupos de favoritos
+## 21. Grupos de favoritos
 - [ ] Organizar a consulta favorita no grupo arrastando-a ou selecionando-a, sem o combo que hoje fica em cada item.
