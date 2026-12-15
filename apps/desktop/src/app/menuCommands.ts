@@ -1,5 +1,5 @@
 export type SqlEditCommand = "undo" | "redo" | "cut" | "copy" | "paste" | "select-all" | "find" | "replace";
-export type QueryMenuCommand = SqlEditCommand | "save-script" | "close-query" | "toggle-results" | "export-result";
+export type QueryMenuCommand = SqlEditCommand | "save-script" | "close-query" | "next-query" | "previous-query" | "toggle-results" | "export-result";
 export type WorkbenchRequest =
   | { kind: "new-query" | "new-connection" }
   | { kind: "open-sql"; sql: string; name: string; path: string };

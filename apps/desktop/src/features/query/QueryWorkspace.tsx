@@ -220,6 +220,8 @@ export function QueryWorkspace({
   onCommandPalette,
   welcomeActions,
   resultsShortcut = "Ctrl+R",
+  nextQueryShortcut = "Ctrl+Tab",
+  previousQueryShortcut = "Ctrl+Shift+Tab",
   shortcutsActive,
   persistTabs = true,
 }: {
@@ -244,6 +246,8 @@ export function QueryWorkspace({
   onCommandPalette?: () => void;
   welcomeActions?: { id: string; label: string; shortcut: string; run: () => void }[];
   resultsShortcut?: string;
+  nextQueryShortcut?: string;
+  previousQueryShortcut?: string;
   shortcutsActive: boolean;
   persistTabs?: boolean;
 }) {
@@ -285,6 +289,7 @@ export function QueryWorkspace({
   const editorHeightRef = useRef(editorHeight);
   editorHeightRef.current = editorHeight;
   const shortcutRef = useRef({ active: false, blocked: false, run: () => undefined as void });
+  const showTabRef = useRef<(offset: number) => void>(() => undefined);
   const active = tabs.find((tab) => tab.id === activeId) ?? tabs[0];
   const tabConnection = connections.find((item) => item.id === active?.connectionId) ?? null;
   const tabConnected = active ? activeIds.includes(active.connectionId) : false;
@@ -362,15 +367,38 @@ export function QueryWorkspace({
   }, [resultsShortcut]);
 
   useEffect(() => {
+    function onKey(event: KeyboardEvent) {
+      const combo = formatCombo(event);
+      const forward = Boolean(nextQueryShortcut) && combo === nextQueryShortcut;
+      const backward = Boolean(previousQueryShortcut) && combo === previousQueryShortcut;
+      if (!forward && !backward) return;
+      const shortcut = shortcutRef.current;
+      if (!shortcut.active || shortcut.blocked ||
+          document.querySelector(".top-menu-popup, .top-palette, [aria-modal=true]")) {
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      showTabRef.current(forward ? 1 : -1);
+    }
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [nextQueryShortcut, previousQueryShortcut]);
+
+  useEffect(() => {
     if (!pendingSql || openedPendingSql.current === pendingSql) {
       return;
     }
-    const owner = connections.find((item) => item.id === pendingSql.connectionId);
+    const currentTab = tabs.find((tab) => tab.id === activeId) ?? tabs[0];
+    const freshQuery = pendingSql.sql.trim() === "" && !pendingSql.scriptId && !pendingSql.scriptName && !pendingSql.filePath;
+    const carried = freshQuery && currentTab ? currentTab : null;
+    const owner = connections.find((item) => item.id === (carried?.connectionId ?? pendingSql.connectionId));
     if (!owner) {
       return;
     }
     openedPendingSql.current = pendingSql;
     const nextId = crypto.randomUUID();
+    const source = carried ? { ...pendingSql, database: carried.database } : pendingSql;
     setTabs((current) => {
       const onlyBlank =
         !pendingSql.forceNewTab &&
@@ -381,7 +409,7 @@ export function QueryWorkspace({
       const tab = blankTab(
         onlyBlank ? 1 : current.length + 1,
         owner,
-        pendingSql,
+        source,
         catalogs[owner.id],
         nextId,
       );
@@ -389,7 +417,7 @@ export function QueryWorkspace({
     });
     setActiveId(nextId);
     onPendingConsumed();
-  }, [pendingSql, connections, catalogs, onPendingConsumed]);
+  }, [pendingSql, connections, catalogs, onPendingConsumed, tabs, activeId]);
 
   useEffect(() => {
     setTabs((current) => {
@@ -452,6 +480,13 @@ export function QueryWorkspace({
     active: shortcutsActive,
     blocked: confirmSql !== null || saveOpen || exportOpen || workspaceMenu !== null,
     run: askRun,
+  };
+  showTabRef.current = (offset) => {
+    if (tabs.length < 2) return;
+    const index = tabs.findIndex((tab) => tab.id === activeId);
+    const from = index >= 0 ? index : 0;
+    const next = tabs[(from + offset + tabs.length) % tabs.length];
+    if (next && next.id !== activeId) setActiveId(next.id);
   };
 
   useEffect(() => {
@@ -790,15 +825,14 @@ export function QueryWorkspace({
   }
 
   function addTab(plain = false) {
-    const owner =
-      connections.find((item) => item.id === selectedId) ??
-      connections.find((item) => item.id === active?.connectionId) ??
-      connections[0];
+    const carried = active ? connections.find((item) => item.id === active.connectionId) : undefined;
+    const owner = carried ?? connections.find((item) => item.id === selectedId) ?? connections[0];
     if (!owner) {
       onStatus("Cadastre uma conexão para abrir uma consulta.");
       return;
     }
-    const tab = blankTab(tabs.length + 1, owner, undefined, catalogs[owner.id], crypto.randomUUID(), plain);
+    const source = carried ? { connectionId: owner.id, sql: "", token: 0, database: active?.database } : undefined;
+    const tab = blankTab(tabs.length + 1, owner, source, catalogs[owner.id], crypto.randomUUID(), plain);
     setTabs((current) => [...current, tab]);
     setActiveId(tab.id);
   }
@@ -884,6 +918,8 @@ export function QueryWorkspace({
     switch (command) {
       case "save-script": openSaveDialog(); break;
       case "close-query": if (canClose) closeTab(active.id); break;
+      case "next-query": showTabRef.current(1); break;
+      case "previous-query": showTabRef.current(-1); break;
       case "export-result": if (canExport) setExportOpen(true); break;
       case "toggle-results": setResultsOpen((open) => !open); break;
       default: editorRef.current?.run(command);

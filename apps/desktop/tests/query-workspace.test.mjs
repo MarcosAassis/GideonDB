@@ -86,6 +86,9 @@ const fixture = `
       open(connectionId, scriptName, sql, database = null) {
         setPendingSql({ connectionId, scriptName, sql, database, token: performance.now() });
       },
+      blank(connectionId) {
+        setPendingSql({ connectionId, sql: "", token: performance.now(), forceNewTab: true });
+      },
       click(name) {
         const button = [...document.querySelectorAll("button")].find((node) =>
           node.matches("[role=tab]")
@@ -314,6 +317,41 @@ test("QueryWorkspace: execução e cancelamento isolados por conexão", {
   assert.ok(tabStrip.height <= 32);
   assert.deepEqual([tabStrip.icon, tabStrip.state], [true, "connected"]);
 
+  const editorFocused = () => evaluate("document.querySelector('.sql-editor')?.contains(document.activeElement) ?? false");
+  const queryContext = () => evaluate(`(() => {
+    const value = (label) => document.querySelector("select[aria-label='" + label + "']")?.value ?? "";
+    return { connection: value("Conexão da consulta"), database: value("Base de dados da consulta") };
+  })()`);
+  await waitFor(editorFocused, Boolean, "O editor não recebeu o cursor ao abrir");
+  await evaluate(`(() => {
+    const select = document.querySelector("select[aria-label='Conexão da consulta']");
+    const setter = Object.getOwnPropertyDescriptor(window.HTMLSelectElement.prototype, "value").set;
+    setter.call(select, "b");
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  })()`);
+  await waitFor(queryContext, ({ connection, database }) => connection === "b" && database === "base_b", "A consulta atual não passou para a conexão b");
+  await click("Nova aba");
+  await waitFor(
+    async () => ({ ...(await queryContext()), tab: (await state()).tab, focused: await editorFocused() }),
+    ({ connection, database, tab, focused }) => connection === "b" && database === "base_b" && tab?.startsWith("Consulta 2") && focused,
+    "A nova aba não herdou a conexão da consulta atual nem o cursor",
+  );
+  await click("Fechar Consulta 2");
+  await invoke("blank", "a");
+  await waitFor(
+    async () => ({ ...(await queryContext()), tab: (await state()).tab, focused: await editorFocused() }),
+    ({ connection, database, tab, focused }) => connection === "b" && database === "base_b" && tab?.startsWith("Consulta 2") && focused,
+    "Nova consulta pedida para outra conexão não acompanhou a aba atual",
+  );
+  await click("Fechar Consulta 2");
+  await evaluate(`(() => {
+    const select = document.querySelector("select[aria-label='Conexão da consulta']");
+    const setter = Object.getOwnPropertyDescriptor(window.HTMLSelectElement.prototype, "value").set;
+    setter.call(select, "a");
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  })()`);
+  await waitFor(queryContext, ({ connection }) => connection === "a", "A consulta não voltou para a conexão a");
+
   await open("a", "Primeira A", "SELECT 101");
   await click("Executar");
   const a = expectExecute((await expectCalls(1))[0], "a", "SELECT 101", "base_a");
@@ -331,6 +369,11 @@ test("QueryWorkspace: execução e cancelamento isolados por conexão", {
   // Simula abrir um script salvo cujo banco difere do padrão da conexão.
   const reopened = await open("a", "Script em A", "SELECT 303", "base_salva");
   assert.equal(reopened.database, "base_salva");
+  const selectedTab = () => evaluate("document.querySelector('.query-tabs [role=tab][aria-selected=true]')?.textContent ?? ''");
+  await evaluate("window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', code: 'Tab', ctrlKey: true, bubbles: true, cancelable: true }))");
+  await waitFor(selectedTab, (text) => text.includes("Primeira A"), "Ctrl+Tab não foi para a próxima consulta");
+  await evaluate("window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', code: 'Tab', ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true }))");
+  await waitFor(selectedTab, (text) => text.includes("Script em A"), "Ctrl+Shift+Tab não voltou para a consulta anterior");
   const blocked = "Aguarde a consulta da outra aba terminar nesta conexão.";
   await click("Executar");
   assert.equal((await state()).error, blocked);

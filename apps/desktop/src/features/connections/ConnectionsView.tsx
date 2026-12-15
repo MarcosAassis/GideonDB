@@ -43,6 +43,8 @@ export function ConnectionsView({
   onCommandPalette,
   welcomeActions,
   resultsShortcut,
+  nextQueryShortcut,
+  previousQueryShortcut,
 }: {
   settings: AppSettings;
   onStatus: (text: string) => void;
@@ -70,6 +72,8 @@ export function ConnectionsView({
   onCommandPalette?: () => void;
   welcomeActions?: { id: string; label: string; shortcut: string; run: () => void }[];
   resultsShortcut?: string;
+  nextQueryShortcut?: string;
+  previousQueryShortcut?: string;
 }) {
   const pushToast = useToast();
   const [groups, setGroups] = useState<ConnectionGroup[]>([]);
@@ -649,6 +653,8 @@ export function ConnectionsView({
               onCommandPalette={onCommandPalette}
               welcomeActions={welcomeActions}
               resultsShortcut={resultsShortcut}
+              nextQueryShortcut={nextQueryShortcut}
+              previousQueryShortcut={previousQueryShortcut}
               shortcutsActive={visible && mode.type === "detail"}
             />
           </div>

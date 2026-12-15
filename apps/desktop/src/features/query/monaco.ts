@@ -45,10 +45,35 @@ export function ensureMonaco(): typeof monaco {
     },
   };
 
+  const pairs = {
+    brackets: [["(", ")"], ["[", "]"], ["{", "}"]] as [string, string][],
+    autoClosingPairs: [
+      { open: "(", close: ")" },
+      { open: "[", close: "]" },
+      { open: "{", close: "}" },
+      { open: "'", close: "'", notIn: ["string", "comment"] },
+      { open: "\"", close: "\"", notIn: ["string", "comment"] },
+      { open: "`", close: "`", notIn: ["string", "comment"] },
+      { open: "/*", close: "*/" },
+    ],
+    surroundingPairs: [
+      { open: "(", close: ")" },
+      { open: "[", close: "]" },
+      { open: "{", close: "}" },
+      { open: "'", close: "'" },
+      { open: "\"", close: "\"" },
+      { open: "`", close: "`" },
+    ],
+  };
   monaco.languages.register({ id: "sql" });
   monaco.languages.setLanguageConfiguration("sql", {
     comments: { lineComment: "--", blockComment: ["/*", "*/"] },
+    ...pairs,
   });
+  if (!monaco.languages.getLanguages().some((language) => language.id === "plaintext")) {
+    monaco.languages.register({ id: "plaintext" });
+  }
+  monaco.languages.setLanguageConfiguration("plaintext", pairs);
   monaco.languages.setMonarchTokensProvider("sql", {
     ignoreCase: true,
     keywords: [...new Set(Object.values(engineKeywords).flat())],
@@ -136,6 +161,7 @@ export function ensureMonaco(): typeof monaco {
       "editorSuggestWidget.selectedBackground": "#1d4e89",
       "editorSuggestWidget.highlightForeground": "#8eb6e8",
       "editorSuggestWidget.border": "#243656",
+      ...bracketColors(["#c792ea", "#82aaff", "#c3e88d", "#f78c6c", "#89ddff", "#ffcb6b"], "#ff5370"),
     },
   });
   monaco.editor.defineTheme("gideon-light", {
@@ -158,6 +184,7 @@ export function ensureMonaco(): typeof monaco {
       "editorSuggestWidget.selectedBackground": "#d6e6f8",
       "editorSuggestWidget.highlightForeground": "#0d63c4",
       "editorSuggestWidget.border": "#d0dced",
+      ...bracketColors(["#7c4dff", "#1565c0", "#2e7d32", "#e65100", "#00838f", "#f9a825"], "#d32f2f"),
     },
   });
   monaco.editor.setTheme(preferredTheme());
@@ -169,6 +196,19 @@ export function ensureMonaco(): typeof monaco {
     attributeFilter: ["data-theme"],
   });
   return monaco;
+}
+
+function bracketColors(levels: string[], missing: string): Record<string, string> {
+  const colors: Record<string, string> = {
+    "editorBracketHighlight.unexpectedBracket.foreground": missing,
+  };
+  levels.forEach((color, index) => {
+    const level = index + 1;
+    colors[`editorBracketHighlight.foreground${level}`] = color;
+    colors[`editorBracketPairGuide.background${level}`] = `${color}55`;
+    colors[`editorBracketPairGuide.activeBackground${level}`] = color;
+  });
+  return colors;
 }
 
 export function currentEditorTheme(): "gideon-dark" | "gideon-light" {

@@ -2,6 +2,7 @@ import type { Catalog, Engine } from "@gideondb/contracts";
 import { useImperativeHandle, useLayoutEffect, useMemo, useRef, type Ref } from "react";
 import type { SqlEditCommand } from "../../app/menuCommands";
 import type { CatalogScope } from "./catalogScope";
+import { enterInsertion } from "./indentEnter";
 import { currentEditorTheme, ensureMonaco, setEditorContext, type SqlCodeEditor } from "./monaco";
 
 export interface SqlEditorHandle {
@@ -27,6 +28,7 @@ export function SqlEditor({
   catalog,
   catalogScope,
   language = "sql",
+  autoFocus = true,
   ref,
 }: {
   value: string;
@@ -37,6 +39,7 @@ export function SqlEditor({
   catalog: Catalog | null;
   catalogScope?: CatalogScope;
   language?: "sql" | "plaintext";
+  autoFocus?: boolean;
   ref?: Ref<SqlEditorHandle>;
 }) {
   const host = useRef<HTMLDivElement>(null);
@@ -103,10 +106,65 @@ export function SqlEditor({
       overviewRulerLanes: 0,
       hideCursorInOverviewRuler: true,
       scrollbar: { verticalScrollbarSize: 8, horizontalScrollbarSize: 8 },
+      bracketPairColorization: { enabled: true, independentColorPoolPerBracketType: false },
+      guides: { bracketPairs: "active", bracketPairsHorizontal: "active", highlightActiveBracketPair: true },
+      matchBrackets: "always",
     });
     instance.current = editor;
+    const placeCursor = () => {
+      if (!autoFocus || node.closest(".is-hidden")) return true;
+      if (document.querySelector("[aria-modal='true']")) return false;
+      const current = document.activeElement;
+      if (current instanceof HTMLElement && current.getAttribute("role") === "tab") return true;
+      editor.focus();
+      return true;
+    };
+    let cursorWatch: MutationObserver | undefined;
+    if (!placeCursor()) {
+      cursorWatch = new MutationObserver(() => {
+        if (placeCursor()) cursorWatch?.disconnect();
+      });
+      cursorWatch.observe(document.body, { childList: true, subtree: true });
+    }
     monaco.editor.setTheme(currentEditorTheme());
     editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter, () => onRunRef.current());
+    const breakLine = () => {
+      const model = editor.getModel();
+      const selections = editor.getSelections();
+      if (!model || !selections?.length) return;
+      const ordered = [...selections].sort((left, right) =>
+        right.startLineNumber - left.startLineNumber || right.startColumn - left.startColumn);
+      const cursors: { lineNumber: number; column: number }[] = [];
+      for (const selection of ordered) {
+        const normalized = model.getValue().replaceAll("\r\n", "\n");
+        const offset = normalized.split("\n").slice(0, selection.startLineNumber - 1)
+          .reduce((sum, item) => sum + item.length + 1, 0) + selection.startColumn - 1;
+        const insertion = enterInsertion(normalized, offset);
+        const removed = model.getValueInRange(selection);
+        const origin = selection.getStartPosition();
+        editor.executeEdits("gideon-enter", [{ range: selection, text: insertion.text, forceMoveMarkers: true }]);
+        const added = insertion.text.split("\n").length - removed.split("\n").length;
+        for (const cursor of cursors) cursor.lineNumber += added;
+        let lineNumber = origin.lineNumber;
+        let column = origin.column;
+        for (let index = 0; index < insertion.cursor; index++) {
+          if (insertion.text[index] === "\n") {
+            lineNumber++;
+            column = 1;
+          } else column++;
+        }
+        cursors.push({ lineNumber, column });
+      }
+      editor.setSelections(cursors.map((position) => ({
+        selectionStartLineNumber: position.lineNumber,
+        selectionStartColumn: position.column,
+        positionLineNumber: position.lineNumber,
+        positionColumn: position.column,
+      })));
+    };
+    const editing = "editorTextFocus && !suggestWidgetVisible";
+    editor.addCommand(monaco.KeyCode.Enter, breakLine, editing);
+    editor.addCommand(monaco.KeyMod.Shift | monaco.KeyCode.Enter, breakLine, editing);
     const addCursor = (action: string) => () => editor.trigger("gideon", action, null);
     editor.addCommand(
       monaco.KeyMod.Shift | monaco.KeyMod.Alt | monaco.KeyCode.UpArrow,
@@ -120,6 +178,7 @@ export function SqlEditor({
       onChangeRef.current(editor.getValue());
     });
     return () => {
+      cursorWatch?.disconnect();
       instance.current = null;
       subscription.dispose();
       editor.dispose();

@@ -56,6 +56,8 @@ export const KEY_COMMANDS: KeyCommand[] = [
   { id: "open-recent", label: "Abrir recente", defaultShortcut: "", scope: "window" },
   { id: "save-script", label: "Salvar script", defaultShortcut: "Ctrl+S", scope: "window" },
   { id: "close-query", label: "Fechar aba", defaultShortcut: "", scope: "window" },
+  { id: "next-query", label: "Próxima consulta", defaultShortcut: "Ctrl+Tab", scope: "window" },
+  { id: "previous-query", label: "Consulta anterior", defaultShortcut: "Ctrl+Shift+Tab", scope: "window" },
   { id: "palette", label: "Mostrar todos os comandos", defaultShortcut: "Ctrl+Shift+P", scope: "window" },
   { id: "toggle-connections", label: "Mostrar ou ocultar o painel de conexões", defaultShortcut: "Ctrl+B", scope: "window" },
   { id: "toggle-results", label: "Mostrar ou ocultar resultados", defaultShortcut: "Ctrl+R", scope: "window" },

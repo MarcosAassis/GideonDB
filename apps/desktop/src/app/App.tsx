@@ -343,6 +343,8 @@ function Shell() {
       { id: "save-script", label: "Salvar script…", shortcut: bound("save-script"), disabled: !currentQuery?.canSave, run: () => runQueryCommand("save-script") },
       { id: "export-result", label: "Exportar resultado…", disabled: !currentQuery?.canExport, run: () => runQueryCommand("export-result") },
       { id: "close-query", label: "Fechar aba", shortcut: bound("close-query"), disabled: !currentQuery?.canClose, run: () => runQueryCommand("close-query") },
+      { id: "next-query", label: "Próxima consulta", shortcut: bound("next-query"), disabled: !currentQuery, run: () => runQueryCommand("next-query") },
+      { id: "previous-query", label: "Consulta anterior", shortcut: bound("previous-query"), disabled: !currentQuery, run: () => runQueryCommand("previous-query") },
     ],
     edit: [
       editAction("undo", "Desfazer"), editAction("redo", "Refazer"), null,
@@ -543,6 +545,8 @@ function Shell() {
             onCommandPalette={() => setPaletteOpen(true)}
             welcomeActions={welcomeActions}
             resultsShortcut={shortcutFor("toggle-results", overrides)}
+            nextQueryShortcut={shortcutFor("next-query", overrides)}
+            previousQueryShortcut={shortcutFor("previous-query", overrides)}
           />
         </div>
       </main>

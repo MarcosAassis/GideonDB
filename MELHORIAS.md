@@ -13,6 +13,12 @@ Checklist atualizado em dezembro de 2026 para a versão 1.0.9. Caixas marcadas i
 - [x] Distinguir o banco selecionado na aba do banco da sessão na árvore. Clicar na árvore continua sem trocar o contexto da aba.
 - [x] Atualizar o catálogo sem desconectar e avisar quando a lista atinge o limite de 4000 tabelas (recursos já existentes, preservados).
 - [x] Restaurar abas não salvas após fechar e reabrir o aplicativo. O SQL, a conexão, o banco e a aba ativa voltam; o resultado da grade não é guardado.
+- [x] Ao abrir a consulta, o cursor já fica no editor, sem precisar clicar no texto.
+- [x] Uma nova aba repete a conexão e o banco da consulta que está aberta.
+- [x] `Ctrl+Tab` vai para a próxima consulta aberta e `Ctrl+Shift+Tab` volta para a anterior.
+- [x] Fechar sozinho aspas, parênteses, colchetes e chaves. Com texto selecionado, o par envolve a seleção.
+- [x] Colorir cada nível de parêntese, colchete e chave. O par aberto e o fechado usam a mesma cor; o que ficou sem par fica vermelho.
+- [x] Enter mantém o recuo da linha. Dentro de parêntese, colchete ou chave, a linha nova continua nesse nível em vez de voltar para a margem esquerda.
 
 ## 3. Autocomplete
 - [x] Usar palavras por motor, filtrar por prefixo e limitar a lista de sugestões.

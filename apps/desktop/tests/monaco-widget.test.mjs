@@ -26,6 +26,7 @@ const fixture = `
   import { createRoot } from "react-dom/client";
   import { flushSync } from "react-dom";
   import { SqlEditor } from "/src/features/query/SqlEditor.tsx";
+  import { ensureMonaco } from "/src/features/query/monaco.ts";
   import "/src/app/styles.css";
 
   const catalog = {
@@ -44,6 +45,31 @@ const fixture = `
       onChange: (sql) => { window.sql = sql; },
       onRun: () => { throw new Error("O teste não deve executar SQL"); },
     })));
+  };
+  window.typeChar = (text) => {
+    const editor = ensureMonaco().editor.getEditors().at(-1);
+    editor.trigger("keyboard", "type", { text });
+  };
+  window.wrapAll = (text) => {
+    const editor = ensureMonaco().editor.getEditors().at(-1);
+    const model = editor.getModel();
+    editor.setSelection(model.getFullModelRange());
+    editor.trigger("keyboard", "type", { text });
+  };
+  window.placeCursor = (sql, line, column) => {
+    const editor = ensureMonaco().editor.getEditors().at(-1);
+    editor.setValue(sql);
+    editor.setPosition({ lineNumber: line, column });
+    editor.focus();
+  };
+  window.cursorSql = () => {
+    const editor = ensureMonaco().editor.getEditors().at(-1);
+    const position = editor.getPosition();
+    const raw = editor.getValue();
+    const cr = String.fromCharCode(13);
+    const value = raw.split(cr).join("");
+    const offset = editor.getModel().getOffsetAt(position) - (raw.includes(cr) ? position.lineNumber - 1 : 0);
+    return value.slice(0, offset) + "|" + value.slice(offset);
   };
   window.readWidget = () => {
     const widget = document.querySelector(".suggest-widget.visible");
@@ -216,5 +242,57 @@ test("SqlEditor: sugestões reais do Monaco em Chromium local, sem backend", {
     assert.equal(await evaluate("window.sql"), "SELECT to", "Atalho alterou o conteúdo do editor");
     await key("Enter", "Enter", 13, { text: "\r" });
     await expectSql("SELECT TOP");
+  });
+
+  await t.test("aspas, parênteses e colchetes fecham sozinhos e envolvem a seleção", async () => {
+    await openEditor("sqlserver", "");
+    await evaluate("window.typeChar('(')");
+    await expectSql("()");
+    await evaluate("window.typeChar(')')");
+    await expectSql("()");
+    await evaluate("window.mount('sqlserver', '')");
+    await evaluate("window.typeChar('[')");
+    await expectSql("[]");
+    await evaluate("window.typeChar(']')");
+    await expectSql("[]");
+    await evaluate("window.mount('sqlserver', '')");
+    await evaluate("window.typeChar('{')");
+    await expectSql("{}");
+    await evaluate("window.mount('sqlserver', '')");
+    await evaluate("window.typeChar(\"'\")");
+    await evaluate("window.typeChar('a')");
+    await evaluate("window.typeChar(\"'\")");
+    await expectSql("'a'");
+    await evaluate("window.mount('sqlserver', 'nome')");
+    await evaluate("window.wrapAll('(')");
+    await expectSql("(nome)");
+    await evaluate("window.wrapAll('\\'')");
+    await expectSql("'(nome)'");
+  });
+
+  await t.test("Enter segue o recuo da linha e dos parênteses abertos", async () => {
+    await evaluate("window.mount('sqlserver', '')");
+    const pressEnter = async (sql, line, column) => {
+      await evaluate(`window.placeCursor(${JSON.stringify(sql)}, ${line}, ${column})`);
+      await key("Enter", "Enter", 13);
+      return evaluate("window.cursorSql()");
+    };
+    assert.equal(await pressEnter("    select 1", 1, 13), "    select 1\n    |");
+    assert.equal(await pressEnter("with q as (\nselect 1", 2, 9), "with q as (\nselect 1\n  |");
+    assert.equal(await pressEnter("    select ()", 1, 13), "    select (\n      |\n    )");
+  });
+
+  await t.test("cada nível de parêntese, colchete e chave tem uma cor e o que sobra fica vermelho", async () => {
+    await evaluate(`window.mount("sqlserver", ${JSON.stringify("select (a[b{c}])\n)")})`);
+    const painted = await waitFor(() => evaluate(`(() => {
+      const spans = [...document.querySelectorAll(".view-lines span")].filter((span) =>
+        /bracket-highlighting-|unexpected-closing-bracket/.test(span.className));
+      const colorOf = (span) => getComputedStyle(span).color;
+      const levels = [...new Set(spans.filter((span) => span.className.includes("bracket-highlighting-")).map(colorOf))];
+      const missing = spans.some((span) => span.className.includes("unexpected-closing-bracket") && colorOf(span) !== levels[0]);
+      return { glyphs: spans.map((span) => span.textContent).join(""), levels: levels.length, missing };
+    })()`), ({ glyphs, levels, missing }) => glyphs.includes("(") && glyphs.includes("[") && glyphs.includes("{") && levels >= 3 && missing,
+    "Os pares não ganharam cores distintas");
+    assert.ok(painted.levels >= 3);
   });
 });
