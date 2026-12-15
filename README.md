@@ -5,7 +5,7 @@ Cliente SQL desktop para Windows, versão 1.0.11, com suporte a **PostgreSQL, Or
 ## Funcionalidades
 
 - **Conexões:** cadastro, teste, grupos, favoritos e navegação por schemas e tabelas. No SQL Server, a árvore também lista os bancos disponíveis.
-- **Editor SQL:** abas com conexão própria e seleção de banco no SQL Server. Ao abrir a consulta, o cursor já fica no editor. Uma nova aba repete a conexão e o banco da consulta que está aberta. Dá para fechar todas as abas. Ao fechar e abrir o aplicativo de novo, as abas voltam com o SQL, a conexão e o banco; o resultado da grade não é guardado. Autocomplete de palavras por dialeto, tabelas do catálogo e colunas da tabela em uso, mesmo sem qualificador, inclusive as que vêm de CTE ou subconsulta. `Shift+Alt+Seta` adiciona cursores, `Ctrl+Seta` pula palavras e `Ctrl+K Ctrl+C` / `Ctrl+K Ctrl+U` comenta e descomenta. Aspas, parênteses, colchetes e chaves fecham sozinhos; com texto selecionado, o par envolve a seleção. Enter mantém o recuo da linha e, dentro de um parêntese, colchete ou chave, a linha nova continua nesse nível. Desfazer e refazer valem só para a aba atual, mesmo depois de trocar de consulta. Cada nível de parêntese, colchete e chave tem uma cor: o que abre e o que fecha usam a mesma, e o que ficou sem par fica vermelho.
+- **Editor SQL:** abas com conexão própria e seleção de banco no SQL Server. Ao abrir a consulta, o cursor já fica no editor. Uma nova aba repete a conexão e o banco da consulta que está aberta. Dá para fechar todas as abas. Ao fechar e abrir o aplicativo de novo, as abas voltam com o SQL, a conexão e o banco; o resultado da grade não é guardado. Autocomplete de palavras por dialeto, tabelas do catálogo e colunas da tabela em uso, mesmo sem qualificador, inclusive as que vêm de CTE ou subconsulta. Um trecho no meio do nome também entra na lista; o que começa com o texto digitado continua na frente. `Shift+Alt+Seta` adiciona cursores, `Ctrl+Seta` pula palavras e `Ctrl+K Ctrl+C` / `Ctrl+K Ctrl+U` comenta e descomenta. Aspas, parênteses, colchetes e chaves fecham sozinhos; com texto selecionado, o par envolve a seleção. Enter mantém o recuo da linha e, dentro de um parêntese, colchete ou chave, a linha nova continua nesse nível. Desfazer e refazer valem só para a aba atual, mesmo depois de trocar de consulta. Cada nível de parêntese, colchete e chave tem uma cor: o que abre e o que fecha usam a mesma, e o que ficou sem par fica vermelho.
 - **Arquivos:** abra um `.sql` de qualquer pasta e, ao salvar, escolha também a pasta do arquivo. Com nenhuma consulta aberta, a área mostra a marca do GideonDB e os atalhos para comandos, arquivo, pasta e recentes.
 - **Execução:** o editor separa e executa várias instruções do mesmo arquivo, ou só o trecho selecionado, com cancelamento e confirmação para operações que podem alterar dados. Um comentário `--` no fim da consulta, mesmo sem quebra de linha depois, não aparece como instrução incompleta. Clicar numa tabela prepara um `SELECT` no editor sem executá-lo.
 - **Resultados:** grade virtualizada. Várias consultas aparecem empilhadas e cada grade pode ser maximizada. Clicar no nome da coluna seleciona os dados dela e mostra a quantidade de linhas, a soma e a média. A seta ao lado abre o menu para filtrar e ordenar. O filtro pesquisa valores e marca só os que coincidem. Abaixo da grade, o tempo da consulta corre enquanto ela executa e permanece visível ao terminar, em segundos. Arraste o mouse ou segure Shift e use o clique ou as setas para marcar várias células, na horizontal e na vertical. Clique em `#` ou use `Ctrl+A` para selecionar todas as linhas carregadas que passam pelo filtro. Copiar, com ou sem cabeçalhos, leva só o bloco marcado. O menu do botão direito também copia os cabeçalhos desse bloco e exporta a grade para CSV, Excel, JSON, Markdown ou XML. No Excel, um código numérico com 12 dígitos ou mais, como uma conta, sai por extenso, sem notação científica.
@@ -13,11 +13,21 @@ Cliente SQL desktop para Windows, versão 1.0.11, com suporte a **PostgreSQL, Or
 - **Atalhos e visual:** `Ctrl+N` abre uma nova consulta, `Ctrl+W` fecha a aba atual, `Ctrl+Tab` passa para a próxima consulta aberta, `Ctrl+Shift+Tab` volta para a anterior, `F5` e `Ctrl+Enter` executam, `Ctrl+Espaço` abre sugestões e `Ctrl+R` alterna a grade. A paleta de comandos e **Configurar atalhos de teclado** listam os atalhos da execução, do editor e da grade. Os comandos do aplicativo podem ser trocados; executar, o editor e a grade continuam com a combinação original. A divisória entre editor e resultados é redimensionável. Temas claro, escuro e do sistema.
 - **Menu superior:** Arquivo, Editar, Ver e Ajuda reúnem os comandos do aplicativo em português. Use `Ctrl+Shift+P` para pesquisar ações pelo nome e `Ctrl+S` para salvar o script da aba atual. O botão direito na consulta abre o menu do editor. Um duplo clique na barra superior maximiza a janela.
 - **Agente:** em Configurações, seção Agente, marque as conexões liberadas e adicione o GideonDB ao Cursor, VS Code, Claude ou Windsurf. O servidor local lista schemas, tabelas e colunas e executa uma consulta de leitura por vez. INSERT, UPDATE, DELETE e outros comandos de gravação são recusados. Senha, host e usuário não são enviados ao agente.
+- **Extensão:** `GideonDB-vscode.vsix` instala no VS Code e no Cursor. O painel usa as conexões do aplicativo ou conexões criadas na própria extensão, com a senha no cofre do editor. Uma consulta abre numa tela com o editor em cima e a grade embaixo. O editor sugere palavras, schemas, tabelas e colunas como no aplicativo, enquanto se digita ou com Ctrl+Espaço. A grade traz o resultado inteiro, com seleção, filtro, ordenação, soma e média, e copia ou exporta em CSV, Excel, JSON, Markdown e XML. A senha continua no cofre do Windows e a consulta usa o host de drivers da instalação. O agente MCP continua só para leitura.
 - **Atualizações:** o instalador de release verifica novas versões em segundo plano ao abrir. Você também pode verificar em **Configurações → Atualizações**. O app só instala depois da sua confirmação. Antes de substituir os arquivos, o instalador encerra o GideonDB e o Node desta instalação, para a cópia não parar com arquivo em uso.
 
 ## Instalação no Windows
 
 Baixe o instalador de [Releases](https://github.com/MarcosAassis/GideonDB/releases) e execute-o em Windows 10 ou 11 com [WebView2](https://developer.microsoft.com/microsoft-edge/webview2/). O pacote inclui o Node e os drivers; não é necessário instalar o Node separadamente. A assinatura de atualização do Tauri é independente da assinatura de código do Windows (Authenticode).
+
+O arquivo `GideonDB-vscode.vsix` da página de Releases instala a extensão no VS Code e no Cursor. Para gerar o pacote a partir do código:
+
+```powershell
+corepack pnpm install
+corepack pnpm --filter gideondb-vscode package
+code --install-extension .\GideonDB-vscode.vsix
+cursor --install-extension .\GideonDB-vscode.vsix
+```
 
 A instalação não inclui perfis, senhas, histórico nem dados dos bancos. No mesmo perfil do Windows, o aplicativo reaproveita os dados locais que já existirem. Em um perfil novo, cadastre uma conexão, selecione **Testar conexão** e, se o teste passar, clique em **Conectar**.
 
@@ -74,6 +84,7 @@ O comando gera o `.exe`, o `.exe.sig` e o `latest.json` em `apps/desktop/src-tau
 - [`apps/desktop/src-tauri`](apps/desktop/src-tauri): núcleo Rust, SQLite, cofre do sistema e supervisão do processo de drivers.
 - [`services/driver-host`](services/driver-host): processo Node que se comunica com PostgreSQL, Oracle, SQL Server e MySQL.
 - [`packages/contracts`](packages/contracts) e [`packages/dialects`](packages/dialects): tipos internos e regras por dialeto.
+- [`apps/vscode`](apps/vscode): extensão para o VS Code e o Cursor.
 
 No Windows, conexões, histórico e scripts ficam em `%APPDATA%\com.gideondb.desktop\gideondb.sqlite`. As senhas de conexão ficam no Gerenciador de Credenciais do Windows, não no SQLite. O histórico guarda o texto SQL das execuções. Para impedir gravações no banco, use um login sem esse privilégio; a confirmação do editor não substitui permissões do servidor.
 
@@ -81,7 +92,7 @@ No Windows, conexões, histórico e scripts ficam em `%APPDATA%\com.gideondb.des
 
 - **Editor e grade:** redimensionar colunas. Formatar SQL e dividir o editor ainda não estão disponíveis.
 - **Consulta entre conexões:** join somente leitura entre conexões já abertas, como SQL Server e Oracle. Cada trecho roda no próprio banco e o resultado é juntado no aplicativo.
-- **Extensão:** um pacote para o Cursor e o VS Code, com conexões, catálogo, editor SQL e grade, usando os dados e o host que o aplicativo já guarda.
+- **Extensão:** publicar o pacote na loja do VS Code e do Cursor.
 - **Favoritos:** colocar a consulta no grupo arrastando ou selecionando, sem o combo de cada item.
 - **Resultados grandes:** reduzir o uso de memória e exportar por fluxo.
 - **Distribuição:** validar ARM64, assinar o instalador com Authenticode e automatizar a publicação de releases e os testes com bancos descartáveis.

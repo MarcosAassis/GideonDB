@@ -108,6 +108,7 @@ export function SqlEditor({
       automaticLayout: true,
       fixedOverflowWidgets: true,
       quickSuggestions: { other: true, comments: false, strings: false },
+      suggest: { filterGraceful: true, previewMode: "subwordSmart" },
       suggestOnTriggerCharacters: true,
       wordBasedSuggestions: "off",
       inlineSuggest: { enabled: false },

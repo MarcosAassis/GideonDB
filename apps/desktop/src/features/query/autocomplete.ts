@@ -438,8 +438,17 @@ export async function completeSql(
 ) {
   const { engine, catalog, scope } = context;
   const items: Suggestion[] = [];
+  const pending: { suggestion: Suggestion; score: number; order: number }[] = [];
+  let order = 0;
   let incomplete = false;
-  const result = (start = offset, end = offset) => ({ items, start, end, incomplete });
+  const result = (start = offset, end = offset) => {
+    if (items.length === 0 && pending.length > 0) {
+      pending.sort((left, right) => right.score - left.score || left.order - right.order);
+      incomplete = pending.length > MAX_SUGGESTIONS;
+      for (const entry of pending.slice(0, MAX_SUGGESTIONS)) items.push(entry.suggestion);
+    }
+    return { items, start, end, incomplete };
+  };
   if (sql.length > 100_000 || scope?.valid === false) return result();
   const tokens = lex(sql, engine);
   const following = tokens.findIndex((token) => token.end >= offset);
@@ -489,21 +498,46 @@ export async function completeSql(
     if (engine !== "sqlserver" || database === null) return [];
     return (await scope?.database(database).catch(() => undefined))?.schemas ?? [];
   }
+  // Prefixo continua na frente. Identificadores também entram por trecho
+  // (`pecas` em `gold_..._pecas`) ou por letras na mesma ordem.
+  function similarity(folded: string): number {
+    if (!prefix) return 800_000;
+    if (folded === prefix) return 1_000_000;
+    if (folded.startsWith(prefix)) return 800_000;
+    if (prefix.length < 2) return 0;
+    const at = folded.indexOf(prefix);
+    if (at >= 0) return (folded[at - 1] === "_" ? 600_000 : 400_000) - at;
+    if (prefix.length < 3) return 0;
+    let cursor = 0;
+    let gaps = 0;
+    for (const ch of prefix) {
+      const found = folded.indexOf(ch, cursor);
+      if (found < 0) return 0;
+      gaps += found - cursor;
+      cursor = found + 1;
+    }
+    if (gaps > prefix.length * 4) return 0;
+    return 200_000 - gaps;
+  }
   function add(
     kind: SuggestionKind, text: string, detail?: string, parent?: string, folded = lower(text),
   ) {
-    if (!folded.startsWith(prefix) || (kind === "keyword" && delimiter)) return true;
-    if (items.length >= MAX_SUGGESTIONS) {
-      incomplete = true;
-      return false;
-    }
+    if (kind === "keyword" && delimiter) return true;
+    const score = kind === "keyword"
+      ? (!prefix || folded.startsWith(prefix) ? 800_000 : 0)
+      : similarity(folded);
+    if (!score) return true;
     const identifier = quoteIdent(engine, text, delimiter);
-    items.push({
-      kind,
-      label: parent ? `${parent}.${text}` : text,
-      detail,
-      insertText: kind === "keyword" ? text : parent ? `${quoteIdent(engine, parent)}.${identifier}` : identifier,
-      filterText: delimiter ? identifier : text,
+    pending.push({
+      score,
+      order: order++,
+      suggestion: {
+        kind,
+        label: parent ? `${parent}.${text}` : text,
+        detail,
+        insertText: kind === "keyword" ? text : parent ? `${quoteIdent(engine, parent)}.${identifier}` : identifier,
+        filterText: delimiter ? identifier : text,
+      },
     });
     return true;
   }

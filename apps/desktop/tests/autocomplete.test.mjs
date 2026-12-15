@@ -38,6 +38,22 @@ function at(marked, context, stillCurrent) {
 
 const labels = ({ items }) => items.map(({ label }) => label);
 
+test("identificadores entram por trecho no meio do nome, com o prefixo na frente", async () => {
+  const context = {
+    engine: "postgres",
+    database: null,
+    catalog: catalog(null, schema("public", "gold_controladoria_gerencial_pecas", "orders", "pecas_antigas")),
+  };
+  assert.deepEqual(labels(await at("FROM pecas|", context)), [
+    "public.pecas_antigas",
+    "public.gold_controladoria_gerencial_pecas",
+  ]);
+  assert.deepEqual(labels(await at("FROM gerencial|", context)), ["public.gold_controladoria_gerencial_pecas"]);
+  assert.deepEqual(labels(await at("FROM ord|", context))[0], "public.orders");
+  const { context: columns } = fixture();
+  assert.deepEqual(labels(await at("SELECT Name| FROM dbo.orders", columns)), ["CustomerName"]);
+});
+
 test("palavras são filtradas pelo prefixo e pelo motor, mesmo desconectado", async () => {
   const run = (engine, sql) => at(sql, { engine, database: null, catalog: null });
   assert.deepEqual(labels(await run("sqlserver", "SELECT to|")), ["TOP"]);

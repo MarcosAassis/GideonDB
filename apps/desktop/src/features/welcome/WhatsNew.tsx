@@ -31,9 +31,7 @@ export function WhatsNew({
       >
         <h2>Novidades da versão {version}</h2>
         <ul className="news-list">
-          <li>Desfazer e refazer ficam na aba em que a alteração foi feita. Trocar de consulta não apaga esse histórico nem altera as outras abas.</li>
-          <li>Clicar no nome da coluna seleciona os dados dela e mostra a quantidade de linhas, a soma e a média. A seta ao lado abre o menu para filtrar e ordenar.</li>
-          <li>Ctrl+W fecha a aba atual.</li>
+          <li>As sugestões encontram tabela e coluna por um trecho no meio do nome. O que começa com o texto digitado continua na frente.</li>
         </ul>
         <label className="check-row">
           <input type="checkbox" checked={dismiss} onChange={(event) => setDismiss(event.target.checked)} />

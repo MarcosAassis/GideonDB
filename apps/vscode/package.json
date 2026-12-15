@@ -1,0 +1,170 @@
+{
+  "name": "gideondb-vscode",
+  "displayName": "GideonDB",
+  "publisher": "MarcosAassis",
+  "version": "0.1.7",
+  "icon": "media/icon.png",
+  "private": true,
+  "description": "Consulta no VS Code e no Cursor, com as conexões do GideonDB ou com conexões criadas na extensão.",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/MarcosAassis/GideonDB"
+  },
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "categories": ["Other"],
+  "extensionKind": ["ui"],
+  "main": "./dist/extension.js",
+  "activationEvents": [
+    "onView:gideondb.connections",
+    "onCommand:gideondb.run"
+  ],
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "gideondb",
+          "title": "GideonDB",
+          "icon": "media/icon.svg"
+        }
+      ]
+    },
+    "views": {
+      "gideondb": [
+        {
+          "id": "gideondb.connections",
+          "name": "Conexões",
+          "contextualTitle": "GideonDB"
+        }
+      ]
+    },
+    "viewsWelcome": [
+      {
+        "view": "gideondb.connections",
+        "when": "!gideondb.local",
+        "contents": "Nenhuma conexão salva no GideonDB.\nAbra o aplicativo e cadastre uma conexão, ou use Origem das conexões para criar aqui."
+      },
+      {
+        "view": "gideondb.connections",
+        "when": "gideondb.local",
+        "contents": "Nenhuma conexão nesta extensão.\nUse Nova conexão. A senha fica no cofre do editor."
+      }
+    ],
+    "configuration": {
+      "title": "GideonDB",
+      "properties": {
+        "gideondb.driverHost": {
+          "type": "string",
+          "default": "",
+          "description": "Pasta do host de drivers, com dist e node_modules. Vazio usa a instalação do aplicativo."
+        },
+        "gideondb.nodePath": {
+          "type": "string",
+          "default": "",
+          "description": "Caminho do node.exe quando o aplicativo não está instalado."
+        }
+      }
+    },
+    "commands": [
+      {
+        "command": "gideondb.refresh",
+        "title": "Atualizar conexões",
+        "icon": "$(refresh)",
+        "category": "GideonDB"
+      },
+      {
+        "command": "gideondb.switchOrigin",
+        "title": "Origem das conexões",
+        "icon": "$(arrow-swap)",
+        "category": "GideonDB"
+      },
+      {
+        "command": "gideondb.addConnection",
+        "title": "Nova conexão",
+        "icon": "$(add)",
+        "category": "GideonDB"
+      },
+      {
+        "command": "gideondb.editConnection",
+        "title": "Editar conexão",
+        "category": "GideonDB"
+      },
+      {
+        "command": "gideondb.deleteConnection",
+        "title": "Excluir conexão",
+        "category": "GideonDB"
+      },
+      {
+        "command": "gideondb.newQuery",
+        "title": "Nova consulta",
+        "icon": "$(add)",
+        "category": "GideonDB"
+      },
+      {
+        "command": "gideondb.run",
+        "title": "Executar consulta",
+        "icon": "$(play)",
+        "category": "GideonDB"
+      },
+      {
+        "command": "gideondb.openTable",
+        "title": "Abrir SELECT da tabela",
+        "category": "GideonDB"
+      }
+    ],
+    "menus": {
+      "view/title": [
+        {
+          "command": "gideondb.switchOrigin",
+          "when": "view == gideondb.connections",
+          "group": "navigation@0"
+        },
+        {
+          "command": "gideondb.addConnection",
+          "when": "view == gideondb.connections && gideondb.local",
+          "group": "navigation@1"
+        },
+        {
+          "command": "gideondb.newQuery",
+          "when": "view == gideondb.connections",
+          "group": "navigation"
+        },
+        {
+          "command": "gideondb.refresh",
+          "when": "view == gideondb.connections",
+          "group": "navigation"
+        }
+      ],
+      "view/item/context": [
+        {
+          "command": "gideondb.editConnection",
+          "when": "view == gideondb.connections && viewItem == connection && gideondb.local",
+          "group": "inline"
+        },
+        {
+          "command": "gideondb.deleteConnection",
+          "when": "view == gideondb.connections && viewItem == connection && gideondb.local",
+          "group": "inline"
+        }
+      ]
+    }
+  },
+  "scripts": {
+    "build": "node esbuild.mjs",
+    "check": "tsc -p tsconfig.json --noEmit",
+    "test": "node --test host/editor.test.mjs",
+    "package": "node esbuild.mjs && corepack pnpm exec vsce package --no-dependencies --allow-missing-repository -o ../../GideonDB-vscode.vsix"
+  },
+  "dependencies": {
+    "@gideondb/contracts": "workspace:*",
+    "@gideondb/dialects": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "@types/vscode": "^1.90.0",
+    "@vscode/vsce": "^3.6.0",
+    "esbuild": "^0.25.5",
+    "typescript": "^5.7.3"
+  }
+}

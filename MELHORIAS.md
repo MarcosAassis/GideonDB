@@ -23,6 +23,7 @@ Checklist atualizado em dezembro de 2026 para a versão 1.0.11. Caixas marcadas 
 
 ## 3. Autocomplete
 - [x] Usar palavras por motor, filtrar por prefixo e limitar a lista de sugestões.
+- [x] Encontrar tabela e coluna por um trecho no meio do nome. O que começa com o texto digitado continua na frente.
 - [x] Usar apenas o catálogo do banco selecionado. Invalidar dados antigos ao atualizar, desconectar ou reconectar.
 - [x] Sugerir tabelas qualificadas por schema e, no SQL Server, por banco e schema. Consultar colunas sob demanda para referências qualificadas e aliases de `FROM` e `JOIN`.
 - [x] Testar o widget real do Monaco em Chromium: digitação, `Ctrl+Espaço` e aceitação com `Enter`.
@@ -116,7 +117,8 @@ A confirmação ajuda a evitar cliques acidentais; não é controle de permissõ
 - [ ] Fazer join somente leitura entre conexões já abertas, por exemplo SQL Server com Oracle. Cada trecho roda no próprio motor e o GideonDB junta as linhas em memória, por igualdade de chave. Filtros ficam dentro de cada trecho. Sem transação única, sem índice cruzado e sem gravar de um banco no outro.
 
 ## 20. Extensão para o Cursor e o VS Code
-- [ ] Publicar uma extensão única, em `.vsix`, para o Cursor e o VS Code. O painel mostra as conexões e o catálogo já cadastrados, executa SQL e mostra a grade. Reaproveita o SQLite, o cofre de senhas e o host de drivers. O servidor MCP do agente continua só para consulta de leitura.
+- [x] Instalar um `.vsix` no Cursor e no VS Code. O painel mostra as conexões e o catálogo já cadastrados. A consulta abre numa tela com editor, sugestões de palavras, schemas, tabelas e colunas, e grade. A grade carrega o resultado inteiro e segue a do aplicativo: seleção de células e linhas, filtro e ordenação na seta da coluna, soma e média, cópia e exportação. Pode usar as conexões do aplicativo ou criar conexões na própria extensão. Reaproveita o SQLite, o cofre de senhas e o host de drivers da instalação quando o aplicativo está presente. O servidor MCP do agente continua só para consulta de leitura.
+- [ ] Publicar a extensão na loja do VS Code e do Cursor.
 
 ## 21. Grupos de favoritos
 - [ ] Organizar a consulta favorita no grupo arrastando-a ou selecionando-a, sem o combo que hoje fica em cada item.

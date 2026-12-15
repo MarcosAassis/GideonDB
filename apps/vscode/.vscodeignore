@@ -1,0 +1,7 @@
+src/**
+tsconfig.json
+esbuild.mjs
+host/editor.test.mjs
+**/*.map
+node_modules/**
+.gitignore
