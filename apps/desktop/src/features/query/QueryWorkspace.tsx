@@ -271,7 +271,7 @@ export function QueryWorkspace({
     primary: opened.tabs.find((tab) => tab.pane !== "secondary")?.id ?? opened.activeId,
     secondary: opened.split?.secondaryId ?? "",
   });
-  const runs = useRef(new Map<string, { queryId: string; tabId: string; cancellation?: Promise<void> }>());
+  const runs = useRef(new Map<string, { queryId: string; tabId: string; connectionId: string; cancellation?: Promise<void> }>());
   const tabsRef = useRef(tabs);
   const activeIdRef = useRef(activeId);
   const focusedPaneRef = useRef(focusedPane);
@@ -605,15 +605,7 @@ export function QueryWorkspace({
   }
 
   async function runSql(tabId: string, sql: string, connectionId: string, database: string | null) {
-    if (pending !== null) {
-      return;
-    }
-    if (runs.current.has(connectionId)) {
-      const message = "Aguarde a consulta da outra aba terminar nesta conexão.";
-      onStatus(message);
-      if (runs.current.get(connectionId)?.tabId !== tabId) {
-        patch(tabId, { error: message });
-      }
+    if (pending !== null || runs.current.has(tabId)) {
       return;
     }
     const engine = tabs.find((tab) => tab.id === tabId)?.engine;
@@ -629,8 +621,8 @@ export function QueryWorkspace({
       next.delete(tabId);
       return next;
     });
-    const run: { queryId: string; tabId: string; cancellation?: Promise<void> } = { queryId: "", tabId };
-    runs.current.set(connectionId, run);
+    const run: { queryId: string; tabId: string; connectionId: string; cancellation?: Promise<void> } = { queryId: "", tabId, connectionId };
+    runs.current.set(tabId, run);
     patch(tabId, { running: true, error: null, page: null, pages: [], maximizedQueryId: null });
     runStartedAt.current.set(tabId, performance.now());
     onStatus("Executando…");
@@ -695,7 +687,7 @@ export function QueryWorkspace({
           runStartedAt.current.delete(tabId);
           setElapsedMs((current) => ({ ...current, [tabId]: spent }));
         }
-        runs.current.delete(connectionId);
+        runs.current.delete(tabId);
         patch(tabId, { running: false });
       }
     }
@@ -864,8 +856,8 @@ export function QueryWorkspace({
     if (!tab) {
       return;
     }
-    const run = runs.current.get(tab.connectionId);
-    if (run?.tabId === tab.id && !run.cancellation) {
+    const run = runs.current.get(tab.id);
+    if (run && !run.cancellation) {
       run.cancellation = api.cancelSql({ connectionId: tab.connectionId, queryId: run.queryId });
       // O erro é exibido no finally da própria execução, inclusive se a aba não estiver ativa.
       void run.cancellation.catch(() => undefined);
@@ -1196,7 +1188,7 @@ export function QueryWorkspace({
     const tabConnected = activeIds.includes(active.connectionId);
     const tabVersion = versions[active.connectionId] ?? null;
     const tabCatalog = tabConnected ? (catalogs[active.connectionId] ?? null) : null;
-    const tabCatalogScope = tabConnected && !runs.current.has(active.connectionId) && pending !== "disconnect" && catalogStatus[active.connectionId] !== "loading"
+    const tabCatalogScope = tabConnected && pending !== "disconnect" && catalogStatus[active.connectionId] !== "loading"
       ? catalogScopes[active.connectionId]
       : undefined;
     const tabName = tabConnection?.name ?? "Conexão removida";
@@ -1301,8 +1293,8 @@ export function QueryWorkspace({
             <button
               type="button"
               className="query-tool"
-              disabled={!tabConnection || pending !== null || runs.current.has(active.connectionId)}
-              title={tabConnected ? `Desconectar ${tabName}${tabVersion ? ` · ${tabVersion}` : ""} (sessão compartilhada pelas abas)` : `Conectar ${tabName}`}
+              disabled={!tabConnection || pending !== null || [...runs.current.values()].some((run) => run.connectionId === active.connectionId)}
+              title={tabConnected ? `Desconectar ${tabName}${tabVersion ? ` · ${tabVersion}` : ""}. As abas desta conexão são desconectadas juntas.` : `Conectar ${tabName}`}
               onClick={() => {
                 if (!tabConnection) return;
                 if (tabConnected) onDisconnect(tabConnection);

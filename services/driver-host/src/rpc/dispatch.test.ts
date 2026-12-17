@@ -32,9 +32,11 @@ function fakeClient(options?: { failQuery?: Error }): QueryClient & { calls: str
   };
 }
 
-test("cancelamento não espera a consulta terminar", () => {
+test("consultas de abas diferentes não esperam uma à outra", () => {
   assert.equal(runsConcurrently("cancelQuery"), true);
-  assert.equal(runsConcurrently("executeQuery"), false);
+  assert.equal(runsConcurrently("executeQuery"), true);
+  assert.equal(runsConcurrently("fetchPage"), true);
+  assert.equal(runsConcurrently("connect"), false);
 });
 
 test("responde ping", async () => {

@@ -223,8 +223,26 @@ function buildConfig(row, password) {
   return { ...shared, database: row.databaseName ?? "", sslMode };
 }
 
+const opening = new Map();
+
 async function ensure(row, params) {
-  const current = await loadTools();
+  if (sessions.has(row.id)) return loadTools();
+  const pending = opening.get(row.id);
+  if (pending) return pending;
+  const job = (async () => {
+    const current = await loadTools();
+    if (sessions.has(row.id)) return current;
+    return openSession(current, row, params);
+  })();
+  opening.set(row.id, job);
+  try {
+    return await job;
+  } finally {
+    opening.delete(row.id);
+  }
+}
+
+async function openSession(current, row, params) {
   if (sessions.has(row.id)) return current;
   let password = "";
   if (params && typeof params.connection === "object" && params.connection) {
@@ -375,7 +393,7 @@ function accept(line) {
     (result) => writeLine(frame(id, true, result)),
     (error) => writeLine(frame(id, false, error instanceof Error ? error.message : "Falha ao consultar.")),
   );
-  if (method === "cancel") {
+  if (method === "cancel" || method === "execute" || method === "fetch" || method === "listCatalog" || method === "listColumns") {
     void run();
     return;
   }

@@ -374,14 +374,13 @@ test("QueryWorkspace: execução e cancelamento isolados por conexão", {
   await waitFor(selectedTab, (text) => text.includes("Primeira A"), "Ctrl+Tab não foi para a próxima consulta");
   await evaluate("window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', code: 'Tab', ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true }))");
   await waitFor(selectedTab, (text) => text.includes("Script em A"), "Ctrl+Shift+Tab não voltou para a consulta anterior");
-  const blocked = "Aguarde a consulta da outra aba terminar nesta conexão.";
   await click("Executar");
-  assert.equal((await state()).error, blocked);
-  assert.equal((await calls()).length, 3);
+  const script = expectExecute((await expectCalls(4))[3], "a", "SELECT 303", "base_salva");
+  assert.notEqual(script, a, "A segunda consulta da mesma conexão não pode reutilizar a consulta em andamento");
 
   await click("Primeira A");
   await click("Cancelar");
-  assert.deepEqual((await expectCalls(4))[3], {
+  assert.deepEqual((await expectCalls(5))[4], {
     command: "cancel_sql", input: { connectionId: "a", queryId: a },
   });
   await replyPage(1, a, "resposta tardia A", { offset: 1 });
@@ -389,25 +388,17 @@ test("QueryWorkspace: execução e cancelamento isolados por conexão", {
   assert.match((await state()).tab, /^Executando · Consulta B/);
   await replyPage(2, b, "resultado B");
   await waitFor(state, ({ tab, rows }) => tab?.startsWith("Consulta B") && rows.includes("resultado B"),
-    "B não terminou normalmente enquanto A aguardava o cancelamento");
+    "B não terminou normalmente enquanto outra consulta da conexão A seguia");
 
-  await click("Script em A");
-  await click("Executar");
-  assert.equal((await state()).error, blocked);
-  assert.equal((await calls()).length, 4, "A não pode executar até a resposta de cancelamento");
-
-  await invoke("reply", 3, null);
+  await invoke("reply", 4, null);
   await click("Primeira A");
   const canceled = await waitFor(state, ({ tab, status }) => tab?.startsWith("Primeira A") && status === "Consulta cancelada.",
     "Cancelamento de A não foi concluído");
   assert.deepEqual(canceled.rows, ["primeira página A"], "A resposta tardia não deve aparecer após cancelar");
 
+  await replyPage(3, script, "resultado do script");
   await click("Script em A");
-  await click("Executar");
-  const retry = expectExecute((await expectCalls(5))[4], "a", "SELECT 303", "base_salva");
-  assert.notEqual(retry, a);
-  await replyPage(4, retry, "resultado do script");
-  const finished = await waitFor(state, ({ rows }) => rows.includes("resultado do script"), "Novo resultado de A não apareceu");
+  const finished = await waitFor(state, ({ rows }) => rows.includes("resultado do script"), "A consulta paralela de A não apareceu");
   assert.equal(finished.error, null);
   await click("Consulta B");
   assert.deepEqual((await state()).rows, ["resultado B"]);

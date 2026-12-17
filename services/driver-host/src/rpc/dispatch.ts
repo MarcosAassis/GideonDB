@@ -10,9 +10,14 @@ function frame(response: HostResponse): string {
  * Uma linha JSON entra, uma linha JSON sai.
  * stdout do processo é exclusivo deste protocolo.
  */
-/** Cancelamento não pode esperar o fim da consulta que ele interrompe. */
+/** Consultas de abas diferentes, e o cancelamento, não esperam a leitura da outra sessão. */
 export function runsConcurrently(method: string): boolean {
-  return method === "cancelQuery";
+  return method === "cancelQuery"
+    || method === "executeQuery"
+    || method === "fetchPage"
+    || method === "listCatalog"
+    || method === "listDatabaseCatalog"
+    || method === "listTableColumns";
 }
 
 export async function dispatch(registry: HostRegistry, line: string): Promise<string> {

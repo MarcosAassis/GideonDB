@@ -4,7 +4,7 @@ Checklist atualizado em dezembro de 2026 para a versão 1.0.13. Caixas marcadas 
 
 ## 1. Resultado e sessões
 - [x] Entregar a primeira página do SQL Server antes de receber o resultado completo. O driver executa o SQL diretamente, pausa a leitura no fim de cada página e retoma quando o cliente pede a seguinte. Não há limite total de 1000 linhas.
-- [x] Reservar a sessão SQL Server durante a paginação. Outro request não pode trocar o banco nem interromper a leitura em andamento. Na interface, abas da mesma conexão aguardam a liberação; abas de conexões diferentes podem executar de forma independente.
+- [x] Reservar uma sessão para cada consulta em andamento. Outra aba da mesma conexão executa ao mesmo tempo, sem trocar o banco nem interromper a leitura da primeira. Cancelar uma aba não cancela a outra.
 - [x] Manter o cancelamento associado à execução da aba, sem interromper outra conexão nem perder o controle de uma execução ao trocar de aba. Cenário coberto em Chromium com IPC simulado.
 - [ ] Reduzir a memória total de resultados grandes. O React ainda agrega as páginas para a grade e a exportação; o host também retém linhas já entregues para servir páginas anteriores.
 
@@ -122,14 +122,17 @@ A confirmação ajuda a evitar cliques acidentais; não é controle de permissõ
 - [x] `Ctrl` com `+`, `-` ou a roda do mouse altera o zoom. `Ctrl+0` volta ao nível 0, o tamanho normal.
 - [x] Ocultar a grade vale só para a aba atual. Executar a consulta abre a grade dessa aba, sem precisar de `Ctrl+R`.
 
-## 21. Consulta entre conexões
+## 21. Versão 1.0.14
+- [x] Executar duas consultas da mesma conexão ao mesmo tempo. Cada uma fica numa sessão própria; cancelar uma não interrompe a outra.
+
+## 22. Consulta entre conexões
 - [ ] Fazer join somente leitura entre conexões já abertas, por exemplo SQL Server com Oracle. Cada trecho roda no próprio motor e o GideonDB junta as linhas em memória, por igualdade de chave. Filtros ficam dentro de cada trecho. Sem transação única, sem índice cruzado e sem gravar de um banco no outro.
 
-## 22. Extensão para o Cursor e o VS Code
+## 23. Extensão para o Cursor e o VS Code
 - [x] Instalar um `.vsix` no Cursor e no VS Code. O painel mostra as conexões e o catálogo já cadastrados. A consulta abre numa tela com editor, sugestões de palavras, schemas, tabelas e colunas, e grade. A grade carrega o resultado inteiro e segue a do aplicativo: seleção de células e linhas, filtro e ordenação na seta da coluna, soma e média, cópia e exportação. Pode usar as conexões do aplicativo ou criar conexões na própria extensão. Reaproveita o SQLite, o cofre de senhas e o host de drivers da instalação quando o aplicativo está presente. O servidor MCP do agente continua só para consulta de leitura.
 - [x] `Ctrl+N` abre uma consulta nova no painel ou na tela de consulta. Nova consulta e nova conexão usam ícones diferentes.
 - [x] `F5` na consulta executa o SQL e não abre a janela de seleção de depurador.
 - [ ] Publicar a extensão na loja do VS Code e do Cursor.
 
-## 23. Grupos de favoritos
+## 24. Grupos de favoritos
 - [ ] Organizar a consulta favorita no grupo arrastando-a ou selecionando-a, sem o combo que hoje fica em cada item.

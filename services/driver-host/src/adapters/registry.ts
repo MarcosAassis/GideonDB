@@ -2,6 +2,7 @@ import type { Engine } from "@gideondb/contracts";
 import { createMysqlAdapter } from "./mysql.js";
 import { createOracleAdapter } from "./oracle.js";
 import { readConfig, readConnectionId, readDatabase, readEngine, readOffset, readOptionalDatabase, readPageSize, readQueryId, readSql, readTableColumns } from "./parse.js";
+import { shareConnection } from "./pool.js";
 import { createPostgresAdapter, type PgFactory } from "./postgres.js";
 import { createSqlServerAdapter } from "./sqlserver.js";
 import { DriverError, type SessionAdapter } from "./types.js";
@@ -12,10 +13,10 @@ export interface HostRegistry {
 
 export function createRegistry(postgresFactory?: PgFactory): HostRegistry {
   const adapters: Record<Engine, SessionAdapter> = {
-    postgres: createPostgresAdapter(postgresFactory),
-    oracle: createOracleAdapter(),
-    sqlserver: createSqlServerAdapter(),
-    mysql: createMysqlAdapter(),
+    postgres: shareConnection("postgres", () => createPostgresAdapter(postgresFactory)),
+    oracle: shareConnection("oracle", () => createOracleAdapter()),
+    sqlserver: shareConnection("sqlserver", () => createSqlServerAdapter()),
+    mysql: shareConnection("mysql", () => createMysqlAdapter()),
   };
 
   return {
