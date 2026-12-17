@@ -69,7 +69,7 @@ A confirmação ajuda a evitar cliques acidentais; não é controle de permissõ
 - [x] `Ctrl+N` abre uma nova consulta. A paleta inclui **Configurar atalhos de teclado** para gravar combinações neste computador.
 - [x] O botão direito na consulta abre o menu do editor. Na área vazia, abre nova consulta, arquivo de texto ou arquivo SQL.
 - [x] Atalhos do editor para cursores adicionais (`Shift+Alt+Seta`), salto de palavra (`Ctrl+Seta`) e comentário de linha (`Ctrl+K Ctrl+C` / `Ctrl+K Ctrl+U`).
-- [ ] Formatar SQL, ir para definição e dividir o editor. Os itens aparecem no menu e ficam desativados.
+- [ ] Formatar SQL e ir para definição. Os itens aparecem no menu e ficam desativados.
 
 ## 9. Versão 1.0.2
 - [x] Mostrar o tempo da consulta abaixo da grade, em segundos, atualizando enquanto ela executa e permanecendo visível ao terminar.
@@ -117,12 +117,19 @@ A confirmação ajuda a evitar cliques acidentais; não é controle de permissõ
 - [x] Encontrar tabela e coluna por um trecho no meio do nome. O que começa com o texto digitado continua na frente.
 - [x] Instalar um `.vsix` no Cursor e no VS Code. A consulta abre numa tela com editor, sugestões e grade. Pode usar as conexões do aplicativo ou criar conexões na própria extensão.
 
-## 20. Consulta entre conexões
+## 20. Versão 1.0.13
+- [x] Dividir a tela para cima, para baixo, à esquerda ou à direita, pelo menu ou arrastando a aba até a borda. Cada lado tem as próprias abas, o editor e o resultado. Juntar telas volta a uma só área.
+- [x] `Ctrl` com `+`, `-` ou a roda do mouse altera o zoom. `Ctrl+0` volta ao nível 0, o tamanho normal.
+- [x] Ocultar a grade vale só para a aba atual. Executar a consulta abre a grade dessa aba, sem precisar de `Ctrl+R`.
+
+## 21. Consulta entre conexões
 - [ ] Fazer join somente leitura entre conexões já abertas, por exemplo SQL Server com Oracle. Cada trecho roda no próprio motor e o GideonDB junta as linhas em memória, por igualdade de chave. Filtros ficam dentro de cada trecho. Sem transação única, sem índice cruzado e sem gravar de um banco no outro.
 
-## 21. Extensão para o Cursor e o VS Code
+## 22. Extensão para o Cursor e o VS Code
 - [x] Instalar um `.vsix` no Cursor e no VS Code. O painel mostra as conexões e o catálogo já cadastrados. A consulta abre numa tela com editor, sugestões de palavras, schemas, tabelas e colunas, e grade. A grade carrega o resultado inteiro e segue a do aplicativo: seleção de células e linhas, filtro e ordenação na seta da coluna, soma e média, cópia e exportação. Pode usar as conexões do aplicativo ou criar conexões na própria extensão. Reaproveita o SQLite, o cofre de senhas e o host de drivers da instalação quando o aplicativo está presente. O servidor MCP do agente continua só para consulta de leitura.
+- [x] `Ctrl+N` abre uma consulta nova no painel ou na tela de consulta. Nova consulta e nova conexão usam ícones diferentes.
+- [x] `F5` na consulta executa o SQL e não abre a janela de seleção de depurador.
 - [ ] Publicar a extensão na loja do VS Code e do Cursor.
 
-## 22. Grupos de favoritos
+## 23. Grupos de favoritos
 - [ ] Organizar a consulta favorita no grupo arrastando-a ou selecionando-a, sem o combo que hoje fica em cada item.

@@ -102,6 +102,10 @@ export class QueryPanels implements vscode.Disposable {
         void this.complete(session, message.sql, message.offset, message.requestId);
         return;
       }
+      if (message?.type === "newQuery") {
+        void vscode.commands.executeCommand("gideondb.newQuery");
+        return;
+      }
       if (message?.type === "connection" && typeof message.id === "string") {
         const next = session.connections.find((item) => item.id === message.id);
         if (!next) return;
@@ -438,11 +442,16 @@ function pageHtml(nonce: string): string {
     });
     sql.addEventListener("blur", () => window.setTimeout(hideSuggest, 120));
     window.addEventListener("keydown", (event) => {
-      if (event.key === "F5" || (event.ctrlKey && event.key === "Enter")) {
+      if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && (event.key === "n" || event.key === "N")) {
+        event.preventDefault();
+        hideSuggest();
+        vscode.postMessage({ type: "newQuery" });
+        return;
+      }
+      if (event.key === "F5" || ((event.ctrlKey || event.metaKey) && event.key === "Enter")) {
         event.preventDefault();
         hideSuggest();
         hideMenu();
-        postRun();
         return;
       }
       if (event.altKey || !page) return;

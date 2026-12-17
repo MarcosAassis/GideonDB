@@ -21,6 +21,7 @@ import type { MenuSections, QueryMenuCommand, QueryMenuState, WorkbenchRequest }
 import { ToastProvider, useToast } from "./toast";
 import { TopMenu } from "./TopMenu";
 import { updateStatus, useAppUpdate } from "./updates";
+import { applyZoom, readZoom, zoomFromKey } from "./zoom";
 
 type Sidebar = "connections" | "agent" | "history" | "favorites" | "scripts" | "settings";
 
@@ -205,6 +206,34 @@ function Shell() {
   };
 
   useEffect(() => { applyEditorKeybindings(overrides); }, [overrides]);
+
+  useEffect(() => {
+    applyZoom(readZoom());
+    let wheel = 0;
+    function onKey(event: KeyboardEvent) {
+      if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
+      const step = zoomFromKey(event);
+      if (step === null) return;
+      event.preventDefault();
+      event.stopPropagation();
+      applyZoom(step === 0 ? 0 : readZoom() + step);
+    }
+    function onWheel(event: WheelEvent) {
+      if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
+      event.preventDefault();
+      wheel += event.deltaY;
+      if (Math.abs(wheel) < 40) return;
+      const step = wheel < 0 ? 1 : -1;
+      wheel = 0;
+      applyZoom(readZoom() + step);
+    }
+    window.addEventListener("keydown", onKey, true);
+    window.addEventListener("wheel", onWheel, { capture: true, passive: false });
+    return () => {
+      window.removeEventListener("keydown", onKey, true);
+      window.removeEventListener("wheel", onWheel, true);
+    };
+  }, []);
 
   useEffect(() => {
     let chord = "";

@@ -31,7 +31,9 @@ export function WhatsNew({
       >
         <h2>Novidades da versão {version}</h2>
         <ul className="news-list">
-          <li>As sugestões encontram tabela e coluna por um trecho no meio do nome. O que começa com o texto digitado continua na frente.</li>
+          <li>A tela pode ser dividida para cima, para baixo, à esquerda ou à direita. Cada lado tem as próprias abas, o editor e o resultado. Arrastar a aba até a borda também divide; soltar no centro do outro lado move a aba.</li>
+          <li>Ctrl com + ou -, ou com a roda do mouse, muda o zoom. Ctrl+0 volta ao tamanho normal, o nível 0.</li>
+          <li>Ocultar a grade vale só para a aba atual. Executar a consulta abre a grade dessa aba.</li>
         </ul>
         <label className="check-row">
           <input type="checkbox" checked={dismiss} onChange={(event) => setDismiss(event.target.checked)} />

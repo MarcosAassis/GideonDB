@@ -1,11 +1,12 @@
 import type { Catalog, Connection, QueryPage, ScriptGroup } from "@gideondb/contracts";
-import { Database, Download, PanelBottom, Play, Plug, Plus, RefreshCw, Save, Square, Star, Unplug, X } from "lucide-react";
-import { useEffect, useId, useLayoutEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from "react";
+import { Columns2, Database, Download, FoldHorizontal, PanelBottom, Play, Plug, Plus, RefreshCw, Save, Square, Star, Unplug, X } from "lucide-react";
+import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { createPortal } from "react-dom";
 import { api, errorMessage } from "../../app/api";
 import type { QueryMenuCommand, QueryMenuState } from "../../app/menuCommands";
 import { formatCombo } from "../../app/keybindings";
-import { readTabSession, writeTabSession, type StoredTab } from "./tabSession";
+import { readTabSession, writeTabSession, type QueryPane, type StoredSplit, type StoredTab } from "./tabSession";
+import { dropZone, type DropZone } from "./tabDrop";
 import { WelcomeHome } from "./WelcomeHome";
 import { formatClock, formatDuration } from "../../shared/duration";
 import { Banner, Button, Dialog, Field } from "../../shared/ui";
@@ -35,6 +36,7 @@ interface QueryTab {
   filePath: string | null;
   groupId: string | null;
   plain: boolean;
+  pane: QueryPane;
 }
 
 interface PendingSql {
@@ -128,6 +130,7 @@ function storedFromTab(tab: QueryTab): StoredTab {
     filePath: tab.filePath,
     groupId: tab.groupId,
     plain: tab.plain,
+    pane: tab.pane,
   };
 }
 
@@ -151,21 +154,25 @@ function tabFromStored(stored: StoredTab, connections: Connection[]): QueryTab {
     filePath: stored.filePath,
     groupId: stored.groupId,
     plain: stored.plain,
+    pane: stored.pane,
   };
 }
 
-function initialTabs(connections: Connection[], initialConnectionId: string, persistTabs: boolean): { tabs: QueryTab[]; activeId: string } {
+function initialTabs(connections: Connection[], initialConnectionId: string, persistTabs: boolean): { tabs: QueryTab[]; activeId: string; split: StoredSplit | null } {
   if (persistTabs) {
     const session = readTabSession();
     if (session) {
       const tabs = session.tabs.map((stored) => tabFromStored(stored, connections));
+      const split = session.split && tabs.some((tab) => tab.id === session.split?.secondaryId) ? session.split : null;
+      for (const tab of tabs) tab.pane = split && (tab.id === split.secondaryId || tab.pane === "secondary") ? "secondary" : "primary";
+      if (split && !tabs.some((tab) => tab.pane === "secondary")) tabs.find((tab) => tab.id === split.secondaryId)!.pane = "secondary";
       const activeId = tabs.some((tab) => tab.id === session.activeId) ? session.activeId : tabs[0]?.id ?? "";
-      return { tabs, activeId };
+      return { tabs, activeId, split };
     }
   }
   const owner = connections.find((item) => item.id === initialConnectionId);
   const tab = owner ? blankTab(1, owner) : null;
-  return { tabs: tab ? [tab] : [], activeId: tab?.id ?? "" };
+  return { tabs: tab ? [tab] : [], activeId: tab?.id ?? "", split: null };
 }
 
 function blankTab(
@@ -175,6 +182,7 @@ function blankTab(
   catalog?: Catalog,
   id: string = crypto.randomUUID(),
   plain = false,
+  pane: QueryPane = "primary",
 ): QueryTab {
   const savedDatabase = connection.engine === "sqlserver" ? source?.database : null;
   return {
@@ -193,8 +201,9 @@ function blankTab(
     scriptName: source?.scriptName ?? null,
     favorite: source?.favorite === true,
     filePath: source?.filePath ?? null,
-    groupId: source?.groupId ?? null,
+      groupId: source?.groupId ?? null,
     plain,
+    pane,
   };
 }
 
@@ -256,11 +265,27 @@ export function QueryWorkspace({
   const [opened] = useState(() => initialTabs(connections, initialConnectionId, persistTabs));
   const [tabs, setTabs] = useState<QueryTab[]>(opened.tabs);
   const [activeId, setActiveId] = useState(opened.activeId);
+  const [split, setSplit] = useState<StoredSplit | null>(opened.split);
+  const [focusedPane, setFocusedPane] = useState<QueryPane>(opened.split && opened.tabs.find((tab) => tab.id === opened.activeId)?.pane === "secondary" ? "secondary" : "primary");
+  const [paneActive, setPaneActive] = useState({
+    primary: opened.tabs.find((tab) => tab.pane !== "secondary")?.id ?? opened.activeId,
+    secondary: opened.split?.secondaryId ?? "",
+  });
   const runs = useRef(new Map<string, { queryId: string; tabId: string; cancellation?: Promise<void> }>());
   const tabsRef = useRef(tabs);
   const activeIdRef = useRef(activeId);
+  const focusedPaneRef = useRef(focusedPane);
+  const editorRefs = useRef<Record<QueryPane, SqlEditorHandle | null>>({ primary: null, secondary: null });
+  const splitRef = useRef(split);
+  const dragRef = useRef<{ id: string; x: number; y: number; dragging: boolean } | null>(null);
+  const dropRef = useRef<{ pane: QueryPane; zone: DropZone } | null>(null);
+  const suppressClick = useRef(false);
+  const [dragTab, setDragTab] = useState<string | null>(null);
+  const [dropPreview, setDropPreview] = useState<{ pane: QueryPane; zone: DropZone } | null>(null);
   tabsRef.current = tabs;
   activeIdRef.current = activeId;
+  focusedPaneRef.current = focusedPane;
+  splitRef.current = split;
   const openedPendingSql = useRef<PendingSql | null>(null);
   const [confirmSql, setConfirmSql] = useState<{ tabId: string; sql: string; connectionId: string; database: string | null; keyword: string } | null>(null);
   const [saveOpen, setSaveOpen] = useState(false);
@@ -274,7 +299,7 @@ export function QueryWorkspace({
   const [savingScript, setSavingScript] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
   const exportPending = useRef(false);
-  const [resultsOpen, setResultsOpen] = useState(true);
+  const [hiddenResults, setHiddenResults] = useState<ReadonlySet<string>>(() => new Set());
   const runStartedAt = useRef(new Map<string, number>());
   const [elapsedMs, setElapsedMs] = useState<Record<string, number>>({});
   const [clock, setClock] = useState(0);
@@ -283,7 +308,7 @@ export function QueryWorkspace({
   const [editorHeight, setEditorHeight] = useState(storedEditorHeight);
   const [dragging, setDragging] = useState(false);
   const workspaceRef = useRef<HTMLElement>(null);
-  const editorRef = useRef<SqlEditorHandle>(null);
+  const editorRef = { get current() { return editorRefs.current[focusedPaneRef.current]; } };
   const workspaceMenuRef = useRef<HTMLDivElement>(null);
   const [workspaceMenu, setWorkspaceMenu] = useState<{ kind: "editor" | "blank"; x: number; y: number } | null>(null);
   const commandRef = useRef<(command: QueryMenuCommand) => void>(() => undefined);
@@ -294,15 +319,6 @@ export function QueryWorkspace({
   const showTabRef = useRef<(offset: number) => void>(() => undefined);
   const active = tabs.find((tab) => tab.id === activeId) ?? tabs[0];
   const tabConnection = connections.find((item) => item.id === active?.connectionId) ?? null;
-  const tabConnected = active ? activeIds.includes(active.connectionId) : false;
-  const tabVersion = active ? (versions[active.connectionId] ?? null) : null;
-  const tabCatalog = active && tabConnected ? (catalogs[active.connectionId] ?? null) : null;
-  const tabCatalogScope = active && tabConnected && !runs.current.has(active.connectionId) && pending !== "disconnect" && catalogStatus[active.connectionId] !== "loading"
-    ? catalogScopes[active.connectionId]
-    : undefined;
-  const tabName = tabConnection?.name ?? "Conexão removida";
-  const databaseLabel = active?.engine === "oracle" ? "Schema" : "Base de dados";
-  const databaseGroups = sqlServerDatabaseGroups(tabCatalog, active?.database ?? null);
   const tabConnectionId = tabConnection?.id;
   const tabDatabase = active?.engine === "sqlserver" ? active.database : null;
 
@@ -311,18 +327,23 @@ export function QueryWorkspace({
   }, [tabConnectionId, tabDatabase, onTabDatabase]);
 
   useEffect(() => {
+    setPaneActive((current) => {
+      const primary = tabs.some((tab) => tab.id === current.primary && tab.pane !== "secondary") ? current.primary : tabs.find((tab) => tab.pane !== "secondary")?.id ?? "";
+      const secondary = tabs.some((tab) => tab.id === current.secondary && tab.pane === "secondary") ? current.secondary : tabs.find((tab) => tab.pane === "secondary")?.id ?? "";
+      return primary === current.primary && secondary === current.secondary ? current : { primary, secondary };
+    });
     setActiveId((current) => current || tabs[0]?.id || "");
   }, [tabs]);
 
   useEffect(() => {
     if (!persistTabs) return;
-    const timer = window.setTimeout(() => writeTabSession(tabs.map(storedFromTab), activeId), 200);
+    const timer = window.setTimeout(() => writeTabSession(tabs.map(storedFromTab), activeId, splitRef.current), 200);
     return () => window.clearTimeout(timer);
   }, [persistTabs, tabs, activeId]);
 
   useEffect(() => {
     if (!persistTabs) return;
-    const flush = () => writeTabSession(tabsRef.current.map(storedFromTab), activeIdRef.current);
+    const flush = () => writeTabSession(tabsRef.current.map(storedFromTab), activeIdRef.current, splitRef.current);
     window.addEventListener("beforeunload", flush);
     return () => {
       window.removeEventListener("beforeunload", flush);
@@ -362,7 +383,15 @@ export function QueryWorkspace({
         return;
       }
       if (event.key === "F5") shortcut.run();
-      else setResultsOpen((open) => !open);
+      else if (activeIdRef.current) {
+        const id = activeIdRef.current;
+        setHiddenResults((current) => {
+          const next = new Set(current);
+          if (next.has(id)) next.delete(id);
+          else next.add(id);
+          return next;
+        });
+      }
     }
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
@@ -416,10 +445,12 @@ export function QueryWorkspace({
         source,
         catalogs[owner.id],
         nextId,
+        false,
+        onlyBlank ? "primary" : focusedPaneRef.current,
       );
       return onlyBlank ? [tab] : [...current, tab];
     });
-    setActiveId(nextId);
+    focusTab(nextId, focusedPaneRef.current);
     onPendingConsumed();
   }, [pendingSql, connections, catalogs, onPendingConsumed, tabs, activeId]);
 
@@ -452,32 +483,33 @@ export function QueryWorkspace({
     setTabs((current) => current.map((tab) => (tab.id === id ? { ...tab, ...update } : tab)));
   }
 
-  function askRun() {
-    if (!active || active.running || pending !== null) {
+  function askRun(tab = active) {
+    if (!tab || tab.running || pending !== null) {
       return;
     }
-    const sql = editorRef.current ? editorRef.current.textToRun() : active.sql;
-    const statements = splitStatements(sql, active.engine);
+    const editor = editorRefs.current[tab.pane === "secondary" ? "secondary" : "primary"];
+    const sql = editor ? editor.textToRun() : tab.sql;
+    const statements = splitStatements(sql, tab.engine);
     if (statements.length === 0) {
-      patch(active.id, { error: "Escreva uma instrução SQL.", page: null, pages: [], maximizedQueryId: null });
+      patch(tab.id, { error: "Escreva uma instrução SQL.", page: null, pages: [], maximizedQueryId: null });
       onStatus("Escreva uma instrução SQL.");
       return;
     }
     const keywords = [...new Set(statements.flatMap((statement) => {
-      const keyword = destructiveKeyword(statement, active.engine);
+      const keyword = destructiveKeyword(statement, tab.engine);
       return keyword ? [keyword] : [];
     }))];
     if (keywords.length > 0) {
       setConfirmSql({
-        tabId: active.id,
+        tabId: tab.id,
         sql,
-        connectionId: active.connectionId,
-        database: active.engine === "sqlserver" ? active.database : null,
+        connectionId: tab.connectionId,
+        database: tab.engine === "sqlserver" ? tab.database : null,
         keyword: keywords.join(", "),
       });
       return;
     }
-    void runSql(active.id, sql, active.connectionId, active.engine === "sqlserver" ? active.database : null);
+    void runSql(tab.id, sql, tab.connectionId, tab.engine === "sqlserver" ? tab.database : null);
   }
 
   shortcutRef.current = {
@@ -486,11 +518,12 @@ export function QueryWorkspace({
     run: askRun,
   };
   showTabRef.current = (offset) => {
-    if (tabs.length < 2) return;
-    const index = tabs.findIndex((tab) => tab.id === activeId);
+    const pool = tabs.filter((tab) => (focusedPane === "secondary" ? tab.pane === "secondary" : tab.pane !== "secondary"));
+    if (pool.length < 2) return;
+    const index = pool.findIndex((tab) => tab.id === activeId);
     const from = index >= 0 ? index : 0;
-    const next = tabs[(from + offset + tabs.length) % tabs.length];
-    if (next && next.id !== activeId) setActiveId(next.id);
+    const next = pool[(from + offset + pool.length) % pool.length];
+    if (next && next.id !== activeId) focusTab(next.id);
   };
 
   useEffect(() => {
@@ -516,7 +549,7 @@ export function QueryWorkspace({
     event.preventDefault();
     if (target.closest("button, a")) return;
     const width = 280;
-    const height = kind === "editor" ? 220 : 140;
+    const height = kind === "editor" ? 340 : 260;
     setWorkspaceMenu({
       kind,
       x: Math.max(4, Math.min(event.clientX, window.innerWidth - width - 4)),
@@ -590,6 +623,12 @@ export function QueryWorkspace({
       onStatus("Escreva uma instrução SQL.");
       return;
     }
+    setHiddenResults((current) => {
+      if (!current.has(tabId)) return current;
+      const next = new Set(current);
+      next.delete(tabId);
+      return next;
+    });
     const run: { queryId: string; tabId: string; cancellation?: Promise<void> } = { queryId: "", tabId };
     runs.current.set(connectionId, run);
     patch(tabId, { running: true, error: null, page: null, pages: [], maximizedQueryId: null });
@@ -693,11 +732,14 @@ export function QueryWorkspace({
     return /^[A-Za-z]:$/.test(folder) ? path.slice(0, index + 1) : folder;
   }
 
-  function beginSave(favorite: boolean) {
-    if (!active) return;
-    setSaveName(active.scriptName || active.title || "Consulta");
-    setSaveFolder(folderOf(active.filePath));
-    setSaveGroupId(active.groupId ?? "");
+  const saveTarget = useRef<string>("");
+
+  function beginSave(favorite: boolean, tab = active) {
+    if (!tab) return;
+    saveTarget.current = tab.id;
+    setSaveName(tab.scriptName || tab.title || "Consulta");
+    setSaveFolder(folderOf(tab.filePath));
+    setSaveGroupId(tab.groupId ?? "");
     setNewGroupName("");
     setSaveError(null);
     setFavoriteOnSave(favorite);
@@ -706,7 +748,8 @@ export function QueryWorkspace({
   }
 
   async function saveScript() {
-    if (!active || savingScript) {
+    const saving = tabs.find((tab) => tab.id === saveTarget.current) ?? active;
+    if (!saving || savingScript) {
       return;
     }
     const name = saveName.trim();
@@ -714,7 +757,8 @@ export function QueryWorkspace({
       setSaveError("Informe o nome do script.");
       return;
     }
-    if (!tabConnection) {
+    const owner = connections.find((item) => item.id === saving.connectionId);
+    if (!owner) {
       setSaveError("A conexão desta consulta não está mais salva.");
       return;
     }
@@ -726,11 +770,11 @@ export function QueryWorkspace({
         const group = await api.createScriptGroup(createdName);
         groupId = group.id;
       }
-      let filePath = active.filePath;
+      let filePath = saving.filePath;
       if (saveFolder.trim()) {
-        filePath = await api.writeSqlFile(saveFolder.trim(), name, active.sql);
+        filePath = await api.writeSqlFile(saveFolder.trim(), name, saving.sql);
       }
-      const saved = await persistScript(active, name, favoriteOnSave || groupId !== null, filePath, groupId);
+      const saved = await persistScript(saving, name, favoriteOnSave || groupId !== null, filePath, groupId);
       setFavoriteOnSave(false);
       setSaveOpen(false);
       onStatus(filePath ? `Consulta ${saved.name} salva em ${filePath}.` : favoriteOnSave || saved.favorite ? `Consulta ${saved.name} favoritada.` : `Script ${saved.name} salvo.`);
@@ -741,14 +785,14 @@ export function QueryWorkspace({
     }
   }
 
-  async function toggleFavorite() {
-    if (!active || active.sql.trim() === "" || active.running || savingScript) {
+  async function toggleFavorite(tab = active) {
+    if (!tab || tab.sql.trim() === "" || tab.running || savingScript) {
       return;
     }
-    if (!active.scriptId && active.filePath) {
+    if (!tab.scriptId && tab.filePath) {
       setSavingScript(true);
       try {
-        const saved = await persistScript(active, active.scriptName || active.title || "Consulta", true);
+        const saved = await persistScript(tab, tab.scriptName || tab.title || "Consulta", true);
         onStatus(`Consulta ${saved.name} favoritada.`);
       } catch (error) {
         onStatus(errorMessage(error));
@@ -757,18 +801,18 @@ export function QueryWorkspace({
       }
       return;
     }
-    if (!active.scriptId) {
-      beginSave(true);
+    if (!tab.scriptId) {
+      beginSave(true, tab);
       return;
     }
     setSavingScript(true);
     try {
-      if (active.favorite) {
-        await api.setScriptFavorite(active.scriptId, false);
-        patch(active.id, { favorite: false });
+      if (tab.favorite) {
+        await api.setScriptFavorite(tab.scriptId, false);
+        patch(tab.id, { favorite: false });
         onStatus("Consulta retirada dos favoritos.");
       } else {
-        await persistScript(active, active.scriptName || active.title, true);
+        await persistScript(tab, tab.scriptName || tab.title, true);
         onStatus("Consulta favoritada.");
       }
     } catch (error) {
@@ -778,12 +822,12 @@ export function QueryWorkspace({
     }
   }
 
-  async function exportResult(kind: ResultFormat, data: ResultData | null = page) {
-    if (!page || !data?.columns.length || exportPending.current) {
+  async function exportResult(kind: ResultFormat, data: ResultData | null = page, owner = tabConnection) {
+    if (!data?.columns.length || exportPending.current) {
       return;
     }
     exportPending.current = true;
-    const fileName = exportFileName(tabConnection?.name ?? "consulta", kind);
+    const fileName = exportFileName(owner?.name ?? "consulta", kind);
     const format = RESULT_FORMATS.find((item) => item.kind === kind)!;
     setExportOpen(false);
     try {
@@ -828,7 +872,169 @@ export function QueryWorkspace({
     }
   }
 
-  function addTab(plain = false) {
+  function focusTab(id: string, pane?: QueryPane) {
+    const tab = tabsRef.current.find((item) => item.id === id);
+    const target = pane ?? (tab?.pane === "secondary" ? "secondary" : "primary");
+    focusedPaneRef.current = target;
+    activeIdRef.current = id;
+    setFocusedPane(target);
+    setActiveId(id);
+    setPaneActive((current) => current[target] === id ? current : { ...current, [target]: id });
+  }
+
+  function splitScreen(direction: "up" | "down" | "left" | "right") {
+    setWorkspaceMenu(null);
+    const axis: StoredSplit["axis"] = direction === "left" || direction === "right" ? "row" : "column";
+    const secondaryFirst = direction === "left" || direction === "up";
+    const current = tabsRef.current;
+    const focused = current.find((tab) => tab.id === activeIdRef.current) ?? current[0];
+    if (!focused) {
+      const owner = connections.find((item) => item.id === selectedId) ?? connections[0];
+      if (!owner) {
+        onStatus("Cadastre uma conexão para abrir uma consulta.");
+        return;
+      }
+      const first = blankTab(1, owner, undefined, catalogs[owner.id]);
+      const second = blankTab(2, owner, { connectionId: owner.id, sql: "", token: 0, database: first.database }, catalogs[owner.id], crypto.randomUUID(), false, "secondary");
+      const created = { axis, secondaryFirst, ratio: 0.5, secondaryId: second.id };
+      splitRef.current = created;
+      setTabs([first, second]);
+      setSplit(created);
+      focusTab(second.id, "secondary");
+      return;
+    }
+    const layout = { axis, secondaryFirst, ratio: splitRef.current?.ratio ?? 0.5, secondaryId: "" };
+    const existing = current.find((tab) => tab.pane === "secondary");
+    if (splitRef.current && existing) {
+      const next = { ...layout, secondaryId: existing.id };
+      splitRef.current = next;
+      setSplit(next);
+      focusTab(existing.id, "secondary");
+      return;
+    }
+    const neighbor = current.find((tab) => tab.id !== focused.id);
+    if (neighbor) {
+      const next = { ...layout, secondaryId: neighbor.id };
+      splitRef.current = next;
+      setTabs((rows) => rows.map((tab) => ({ ...tab, pane: tab.id === neighbor.id ? "secondary" : tab.pane === "secondary" ? "primary" : tab.pane })));
+      setSplit(next);
+      focusTab(neighbor.id, "secondary");
+      return;
+    }
+    const owner = connections.find((item) => item.id === focused.connectionId) ?? connections[0];
+    if (!owner) {
+      onStatus("Cadastre uma conexão para abrir uma consulta.");
+      return;
+    }
+    const created = blankTab(current.length + 1, owner, { connectionId: owner.id, sql: "", token: 0, database: focused.database }, catalogs[owner.id], crypto.randomUUID(), false, "secondary");
+    const next = { ...layout, secondaryId: created.id };
+    splitRef.current = next;
+    setTabs((rows) => [...rows.map((tab) => ({ ...tab, pane: tab.id === focused.id ? "primary" as const : tab.pane })), created]);
+    setSplit(next);
+    focusTab(created.id, "secondary");
+  }
+
+  function joinPanes() {
+    setWorkspaceMenu(null);
+    splitRef.current = null;
+    setSplit(null);
+    setTabs((rows) => rows.map((tab) => ({ ...tab, pane: "primary" })));
+    const id = activeIdRef.current || tabsRef.current[0]?.id || "";
+    focusedPaneRef.current = "primary";
+    setFocusedPane("primary");
+    if (id) setActiveId(id);
+  }
+
+  function placeTab(tabId: string, direction: Exclude<DropZone, "center">) {
+    const dragged = tabsRef.current.find((tab) => tab.id === tabId);
+    if (!dragged) return;
+    const axis: StoredSplit["axis"] = direction === "left" || direction === "right" ? "row" : "column";
+    const secondaryFirst = direction === "left" || direction === "up";
+    let nextTabs = tabsRef.current.map((tab) => ({ ...tab, pane: tab.id === tabId ? "secondary" as const : "primary" as const }));
+    if (nextTabs.length === 1) {
+      const owner = connections.find((item) => item.id === dragged.connectionId) ?? connections[0];
+      if (!owner) return;
+      const blank = blankTab(2, owner, { connectionId: owner.id, sql: "", token: 0, database: dragged.database }, catalogs[owner.id], crypto.randomUUID(), false, "primary");
+      nextTabs = [{ ...dragged, pane: "secondary" }, blank];
+    }
+    const layout: StoredSplit = { axis, secondaryFirst, ratio: splitRef.current?.ratio ?? 0.5, secondaryId: tabId };
+    tabsRef.current = nextTabs;
+    splitRef.current = layout;
+    setTabs(nextTabs);
+    setSplit(layout);
+    focusTab(tabId, "secondary");
+  }
+
+  function moveTabToPane(tabId: string, pane: QueryPane) {
+    const current = tabsRef.current.map((tab) => (tab.id === tabId ? { ...tab, pane } : tab));
+    const hasSecondary = current.some((tab) => tab.pane === "secondary");
+    const hasPrimary = current.some((tab) => tab.pane !== "secondary");
+    if (!hasSecondary || !hasPrimary) {
+      const joined = current.map((tab) => ({ ...tab, pane: "primary" as const }));
+      tabsRef.current = joined;
+      splitRef.current = null;
+      setTabs(joined);
+      setSplit(null);
+      focusTab(tabId, "primary");
+      return;
+    }
+    const layout: StoredSplit = {
+      axis: splitRef.current?.axis ?? "row",
+      secondaryFirst: splitRef.current?.secondaryFirst ?? false,
+      ratio: splitRef.current?.ratio ?? 0.5,
+      secondaryId: current.find((tab) => tab.pane === "secondary")?.id ?? tabId,
+    };
+    tabsRef.current = current;
+    splitRef.current = layout;
+    setTabs(current);
+    setSplit(layout);
+    focusTab(tabId, pane);
+  }
+
+  function trackTabDrag(tabId: string, event: ReactPointerEvent<HTMLButtonElement>) {
+    if (event.button !== 0) return;
+    dragRef.current = { id: tabId, x: event.clientX, y: event.clientY, dragging: false };
+    event.currentTarget.setPointerCapture(event.pointerId);
+  }
+
+  function moveTabDrag(tabId: string, event: ReactPointerEvent<HTMLButtonElement>) {
+    const drag = dragRef.current;
+    if (!drag || drag.id !== tabId) return;
+    if (!drag.dragging && Math.hypot(event.clientX - drag.x, event.clientY - drag.y) < 6) return;
+    drag.dragging = true;
+    setDragTab(tabId);
+    const paneNode = document.elementFromPoint(event.clientX, event.clientY)?.closest("[data-pane]");
+    const paneName = paneNode?.getAttribute("data-pane");
+    const pane: QueryPane | null = paneName === "primary" ? "primary" : paneName === "secondary" ? "secondary" : null;
+    if (!paneNode || !pane) {
+      dropRef.current = null;
+      setDropPreview(null);
+      return;
+    }
+    const zone = dropZone(paneNode.getBoundingClientRect(), event.clientX, event.clientY);
+    const next = { pane, zone };
+    dropRef.current = next;
+    setDropPreview(next);
+  }
+
+  function finishTabDrag(tabId: string) {
+    const drag = dragRef.current;
+    dragRef.current = null;
+    const drop = dropRef.current;
+    dropRef.current = null;
+    setDragTab(null);
+    setDropPreview(null);
+    if (!drag?.dragging || drag.id !== tabId || !drop) return;
+    suppressClick.current = true;
+    const currentPane = tabsRef.current.find((tab) => tab.id === tabId)?.pane === "secondary" ? "secondary" : "primary";
+    if (drop.zone === "center") {
+      if (currentPane !== drop.pane) moveTabToPane(tabId, drop.pane);
+      return;
+    }
+    placeTab(tabId, drop.zone);
+  }
+
+  function addTab(plain = false, pane: QueryPane = focusedPaneRef.current) {
     const carried = active ? connections.find((item) => item.id === active.connectionId) : undefined;
     const owner = carried ?? connections.find((item) => item.id === selectedId) ?? connections[0];
     if (!owner) {
@@ -836,20 +1042,20 @@ export function QueryWorkspace({
       return;
     }
     const source = carried ? { connectionId: owner.id, sql: "", token: 0, database: active?.database } : undefined;
-    const tab = blankTab(tabs.length + 1, owner, source, catalogs[owner.id], crypto.randomUUID(), plain);
+    const tab = blankTab(tabs.length + 1, owner, source, catalogs[owner.id], crypto.randomUUID(), plain, pane);
     setTabs((current) => [...current, tab]);
-    setActiveId(tab.id);
+    focusTab(tab.id, pane);
   }
 
-  function chooseConnection(connectionId: string) {
-    if (!active || active.running || connectionId === active.connectionId) {
+  function chooseConnection(connectionId: string, tab = active) {
+    if (!tab || tab.running || connectionId === tab.connectionId) {
       return;
     }
     const connection = connections.find((item) => item.id === connectionId);
     if (!connection) {
       return;
     }
-    patch(active.id, {
+    patch(tab.id, {
       connectionId: connection.id,
       engine: connection.engine,
       database: contextDatabase(connection, catalogs[connection.id]),
@@ -860,11 +1066,11 @@ export function QueryWorkspace({
     });
   }
 
-  function chooseDatabase(database: string) {
-    if (!active || active.running || active.engine !== "sqlserver" || database === active.database) {
+  function chooseDatabase(database: string, tab = active) {
+    if (!tab || tab.running || tab.engine !== "sqlserver" || database === tab.database) {
       return;
     }
-    patch(active.id, { database, page: null, pages: [], maximizedQueryId: null, error: null });
+    patch(tab.id, { database, page: null, pages: [], maximizedQueryId: null, error: null });
   }
 
   function closeTab(id: string) {
@@ -879,27 +1085,41 @@ export function QueryWorkspace({
       delete next[id];
       return next;
     });
-    setTabs((current) => {
-      const next = current.filter((tab) => tab.id !== id);
-      if (activeId === id) {
-        setActiveId(next[0]?.id ?? "");
-      }
-      return next;
-    });
+    const current = tabsRef.current;
+    const closingPane = current.find((tab) => tab.id === id)?.pane ?? "primary";
+    let next = current.filter((tab) => tab.id !== id);
+    const paneLeft = next.some((tab) => tab.pane === closingPane);
+    if (!paneLeft) {
+      next = next.map((tab) => ({ ...tab, pane: "primary" }));
+      splitRef.current = null;
+      setSplit(null);
+    }
+    tabsRef.current = next;
+    setTabs(next);
+    if (activeId === id) {
+      const pool = next.filter((tab) => tab.pane === (paneLeft ? closingPane : "primary"));
+      const following = pool[0] ?? next[0];
+      if (following) focusTab(following.id, following.pane);
+      else setActiveId("");
+    }
   }
 
   const page = active?.page ?? null;
-  const startedAt = active ? runStartedAt.current.get(active.id) : undefined;
-  const liveMs = active?.running && startedAt != null ? Math.max(0, performance.now() - startedAt) : null;
-  const shownMs = liveMs ?? (active ? elapsedMs[active.id] : undefined);
   void clock;
-  const clockLabel = shownMs == null ? null : active?.running ? `Executando · ${formatClock(shownMs)}` : formatClock(shownMs);
-  const columnPages = (active?.pages ?? []).filter((item) => item.columns.length > 0);
-  const maximizedId = columnPages.some((item) => item.queryId === active?.maximizedQueryId) ? active?.maximizedQueryId ?? null : null;
   const canSave = Boolean(tabConnection && active && active.sql.trim() !== "" && !active.running && !savingScript);
   const canClose = Boolean(active && !active.running);
   const canExport = Boolean(page?.columns.length);
+  const resultsOpen = Boolean(active && !hiddenResults.has(active.id));
   const menuReady = Boolean(active && shortcutsActive && !confirmSql && !saveOpen && !exportOpen);
+
+  function toggleResults(tabId: string) {
+    setHiddenResults((current) => {
+      const next = new Set(current);
+      if (next.has(tabId)) next.delete(tabId);
+      else next.add(tabId);
+      return next;
+    });
+  }
 
   function openSaveDialog() {
     if (!active || !canSave) return;
@@ -925,7 +1145,7 @@ export function QueryWorkspace({
       case "next-query": showTabRef.current(1); break;
       case "previous-query": showTabRef.current(-1); break;
       case "export-result": if (canExport) setExportOpen(true); break;
-      case "toggle-results": setResultsOpen((open) => !open); break;
+      case "toggle-results": toggleResults(active.id); break;
       default: editorRef.current?.run(command);
     }
   };
@@ -967,21 +1187,41 @@ export function QueryWorkspace({
     return () => onMenuState(null);
   }, [menuReady, canSave, canClose, canExport, resultsOpen, onMenuState]);
 
-  return (
-    <section
-      className={`query-workspace${dragging ? " dragging" : ""}`}
-      ref={workspaceRef}
-      onContextMenu={(event) => openWorkspaceMenu(active ? "editor" : "blank", event)}
-    >
+  function renderPane(pane: QueryPane) {
+    const paneTabs = tabs.filter((tab) => (pane === "secondary" ? tab.pane === "secondary" : tab.pane !== "secondary"));
+    const active = paneTabs.find((tab) => tab.id === paneActive[pane]) ?? paneTabs[0];
+    if (!active) return null;
+    const resultsOpen = !hiddenResults.has(active.id);
+    const tabConnection = connections.find((item) => item.id === active.connectionId) ?? null;
+    const tabConnected = activeIds.includes(active.connectionId);
+    const tabVersion = versions[active.connectionId] ?? null;
+    const tabCatalog = tabConnected ? (catalogs[active.connectionId] ?? null) : null;
+    const tabCatalogScope = tabConnected && !runs.current.has(active.connectionId) && pending !== "disconnect" && catalogStatus[active.connectionId] !== "loading"
+      ? catalogScopes[active.connectionId]
+      : undefined;
+    const tabName = tabConnection?.name ?? "Conexão removida";
+    const databaseLabel = active.engine === "oracle" ? "Schema" : "Base de dados";
+    const databaseGroups = sqlServerDatabaseGroups(tabCatalog, active.database);
+    const page = active.page;
+    const startedAt = runStartedAt.current.get(active.id);
+    const liveMs = active.running && startedAt != null ? Math.max(0, performance.now() - startedAt) : null;
+    const shownMs = liveMs ?? elapsedMs[active.id];
+    const clockLabel = shownMs == null ? null : active.running ? `Executando · ${formatClock(shownMs)}` : formatClock(shownMs);
+    const columnPages = active.pages.filter((item) => item.columns.length > 0);
+    const maximizedId = columnPages.some((item) => item.queryId === active.maximizedQueryId) ? active.maximizedQueryId : null;
+    const canSave = Boolean(tabConnection && active.sql.trim() !== "" && !active.running && !savingScript);
+    const resultKey = `${resultId}-${pane}`;
+    return (
+      <>
       <div className="query-tabs" role="tablist" aria-label="Consultas">
-        {tabs.map((tab, index) => {
+        {paneTabs.map((tab, index) => {
           const connection = connections.find((item) => item.id === tab.connectionId);
           const connected = activeIds.includes(tab.connectionId);
           const name = connection?.name ?? "Conexão removida";
           const context = !connection ? name : !connected ? "desconectado" : tab.database ? `${name} · ${tab.database}` : name;
           const selected = tab.id === active?.id;
           return (
-            <div key={tab.id} className={`query-tab${selected ? " active" : ""}`}>
+            <div key={tab.id} className={`query-tab${selected ? " active" : ""}${dragTab === tab.id ? " dragging" : ""}`}>
               <button
                 type="button"
                 role="tab"
@@ -989,23 +1229,33 @@ export function QueryWorkspace({
                 aria-selected={selected}
                 tabIndex={selected ? 0 : -1}
                 title={[tab.title, name, tab.database, tab.running ? "Executando" : connected ? "Conectado" : "Desconectado"].filter(Boolean).join(" · ")}
-                onClick={() => setActiveId(tab.id)}
+                onPointerDown={(event) => trackTabDrag(tab.id, event)}
+                onPointerMove={(event) => moveTabDrag(tab.id, event)}
+                onPointerUp={() => finishTabDrag(tab.id)}
+                onPointerCancel={() => finishTabDrag(tab.id)}
+                onClick={() => {
+                  if (suppressClick.current) {
+                    suppressClick.current = false;
+                    return;
+                  }
+                  focusTab(tab.id, pane);
+                }}
                 onKeyDown={(event) => {
                   if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.repeat) {
                     const key = event.key.toLowerCase();
                     if (key === "z" || key === "y") {
                       event.preventDefault();
                       event.stopPropagation();
-                      editorRef.current?.run(key === "y" || event.shiftKey ? "redo" : "undo");
+                      editorRefs.current[pane]?.run(key === "y" || event.shiftKey ? "redo" : "undo");
                       return;
                     }
                   }
                   if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
                   event.preventDefault();
-                  const target = event.key === "Home" ? 0 : event.key === "End" ? tabs.length - 1
-                    : (index + (event.key === "ArrowRight" ? 1 : -1) + tabs.length) % tabs.length;
-                  const next = tabs[target].id;
-                  setActiveId(next);
+                  const target = event.key === "Home" ? 0 : event.key === "End" ? paneTabs.length - 1
+                    : (index + (event.key === "ArrowRight" ? 1 : -1) + paneTabs.length) % paneTabs.length;
+                  const next = paneTabs[target].id;
+                  focusTab(next, pane);
                   document.getElementById(`query-tab-${next}`)?.focus();
                 }}
               >
@@ -1022,8 +1272,17 @@ export function QueryWorkspace({
             </div>
           );
         })}
-        <button type="button" className="tab-add" aria-label="Nova aba" onClick={() => addTab()}>
+        <button type="button" className="tab-add" aria-label="Nova aba" onClick={() => addTab(false, pane)}>
           <Plus size={14} aria-hidden="true" />
+        </button>
+        <button
+          type="button"
+          className="tab-add"
+          aria-label={split ? "Juntar telas" : "Dividir à direita"}
+          title={split ? "Juntar telas" : "Dividir à direita"}
+          onClick={() => (split ? joinPanes() : splitScreen("right"))}
+        >
+          {split ? <FoldHorizontal size={14} aria-hidden="true" /> : <Columns2 size={14} aria-hidden="true" />}
         </button>
       </div>
 
@@ -1031,7 +1290,7 @@ export function QueryWorkspace({
         <div className="query-toolbar" role="group" aria-label="Comandos do editor">
           <div className="query-toolbar-group">
             <button type="button" className="query-tool execute" disabled={active.running || pending !== null}
-              title="Executar (F5 ou Ctrl+Enter)" onClick={askRun}>
+              title="Executar (F5 ou Ctrl+Enter)" onClick={() => askRun(active)}>
               <Play size={12} aria-hidden="true" />
               Executar
             </button>
@@ -1061,7 +1320,7 @@ export function QueryWorkspace({
                 title={tabName}
                 value={active.connectionId}
                 disabled={active.running}
-                onChange={(event) => chooseConnection(event.target.value)}
+                onChange={(event) => chooseConnection(event.target.value, active)}
               >
                 {connections.map((item) => (
                   <option key={item.id} value={item.id}>
@@ -1079,7 +1338,7 @@ export function QueryWorkspace({
               title={active.database ?? undefined}
               value={active.database ?? ""}
               disabled={active.running || active.engine !== "sqlserver" || databaseGroups.users.length + databaseGroups.system.length === 0}
-              onChange={(event) => chooseDatabase(event.target.value)}
+              onChange={(event) => chooseDatabase(event.target.value, active)}
             >
               {active.engine === "sqlserver" ? (
                 <>
@@ -1111,14 +1370,14 @@ export function QueryWorkspace({
               type="button" className="query-tool"
               aria-label="Salvar script" title="Salvar script"
               disabled={!canSave}
-              onClick={openSaveDialog}
+              onClick={() => beginSave(false, active)}
             ><Save size={13} aria-hidden="true" /></button>
             <button
               type="button" className="query-tool"
               aria-label="Favoritar consulta" aria-pressed={active.favorite}
               title={active.favorite ? "Remover dos favoritos" : "Salvar esta consulta nos favoritos"}
               disabled={active.sql.trim() === "" || active.running || savingScript}
-              onClick={() => void toggleFavorite()}
+              onClick={() => void toggleFavorite(active)}
             ><Star size={13} fill={active.favorite ? "currentColor" : "none"} aria-hidden="true" /></button>
             <button
               type="button" className="query-tool"
@@ -1129,7 +1388,7 @@ export function QueryWorkspace({
               type="button" className="query-tool"
               aria-label="Exibir resultado" aria-pressed={resultsOpen}
               title={resultsOpen ? "Ocultar resultados (Ctrl+R)" : "Mostrar resultados (Ctrl+R)"}
-              onClick={() => setResultsOpen((open) => !open)}
+              onClick={() => toggleResults(active.id)}
             ><PanelBottom size={14} aria-hidden="true" /></button>
           </div>
           {!resultsOpen && clockLabel ? (
@@ -1141,7 +1400,8 @@ export function QueryWorkspace({
       {active ? (
         <div className={resultsOpen ? "sql-editor-slot" : "sql-editor-slot fill"} style={resultsOpen ? { height: editorHeight } : undefined}>
           <SqlEditor
-            ref={editorRef}
+            ref={(handle) => { editorRefs.current[pane] = handle; }}
+            autoFocus={focusedPane === pane}
             modelId={active.id}
             retainedModelIds={tabs.map((tab) => tab.id).join("\n")}
             value={active.sql}
@@ -1151,7 +1411,7 @@ export function QueryWorkspace({
             catalog={tabCatalog}
             catalogScope={tabCatalogScope}
             onChange={(sql) => patch(active.id, { sql })}
-            onRun={askRun}
+            onRun={() => askRun(active)}
           />
         </div>
       ) : (
@@ -1188,8 +1448,8 @@ export function QueryWorkspace({
               key={id}
               type="button"
               role="tab"
-              id={`${resultId}-tab-${id}`}
-              aria-controls={`${resultId}-panel-${id}`}
+              id={`${resultKey}-tab-${id}`}
+              aria-controls={`${resultKey}-panel-${id}`}
               aria-selected={resultView === id}
               tabIndex={resultView === id ? 0 : -1}
               onClick={() => setResultView(id)}
@@ -1198,12 +1458,12 @@ export function QueryWorkspace({
                 event.preventDefault();
                 const next = event.key === "Home" ? "results" : event.key === "End" ? "messages" : id === "results" ? "messages" : "results";
                 setResultView(next);
-                document.getElementById(`${resultId}-tab-${next}`)?.focus();
+                document.getElementById(`${resultKey}-tab-${next}`)?.focus();
               }}
             >{label}</button>
           ))}
         </div>
-        <div className="query-result-content" role="tabpanel" id={`${resultId}-panel-results`} aria-labelledby={`${resultId}-tab-results`} hidden={resultView !== "results"}>
+        <div className="query-result-content" role="tabpanel" id={`${resultKey}-panel-results`} aria-labelledby={`${resultKey}-tab-results`} hidden={resultView !== "results"}>
           {active?.error ? <Banner tone="error">{active.error}</Banner> : null}
           {(active?.pages ?? []).some((item) => item.truncated) ? <Banner tone="info">O resultado foi limitado. Refine a consulta para obter todas as linhas desejadas.</Banner> : null}
           {columnPages.length > 1 ? (
@@ -1216,7 +1476,7 @@ export function QueryWorkspace({
                 >
                   <ResultGrid
                     page={item}
-                    onExport={exportResult}
+                    onExport={(kind) => void exportResult(kind, page, tabConnection)}
                     maximized={item.queryId === maximizedId}
                     onToggleMaximize={() => active && patch(active.id, {
                       maximizedQueryId: item.queryId === maximizedId ? null : item.queryId,
@@ -1227,11 +1487,11 @@ export function QueryWorkspace({
                 <p key={item.queryId} className="query-empty result-set-note">{item.command} concluído em {formatDuration(item.durationMs)}.</p>
               ))}
             </div>
-          ) : page && page.columns.length > 0 ? <ResultGrid page={page} onExport={exportResult} /> : null}
+          ) : page && page.columns.length > 0 ? <ResultGrid page={page} onExport={(kind) => void exportResult(kind, page, tabConnection)} /> : null}
           {columnPages.length <= 1 && page && page.columns.length === 0 ? <p className="query-empty">{page.command} concluído em {formatDuration(page.durationMs)}.</p> : null}
           {!page && !active?.error ? <p className="query-empty">O resultado da aba aparece aqui. Arraste a divisória para aumentar ou diminuir.</p> : null}
         </div>
-        <div className="query-result-messages" role="tabpanel" id={`${resultId}-panel-messages`} aria-labelledby={`${resultId}-tab-messages`} tabIndex={0} hidden={resultView !== "messages"}>
+        <div className="query-result-messages" role="tabpanel" id={`${resultKey}-panel-messages`} aria-labelledby={`${resultKey}-tab-messages`} tabIndex={0} hidden={resultView !== "messages"}>
           {active?.error ? <Banner tone="error">{active.error}</Banner> : null}
           {(active?.pages.length ?? 0) > 1 ? active.pages.map((item) => <p key={item.queryId}>{formatMessage(item)}</p>) : page ? (
             <p>{formatMessage(page)}</p>
@@ -1242,6 +1502,72 @@ export function QueryWorkspace({
           <footer className="query-elapsed-bar" role="timer" aria-label="Tempo da consulta">{clockLabel}</footer>
         ) : null}
       </div> : null}
+      </>
+    );
+  }
+
+  const splitOpen = Boolean(split && tabs.some((tab) => tab.pane === "secondary"));
+  const visualPanes: QueryPane[] = splitOpen && split?.secondaryFirst ? ["secondary", "primary"] : splitOpen ? ["primary", "secondary"] : ["primary"];
+
+  return (
+    <section
+      className={`query-workspace${dragging ? " dragging" : ""}${splitOpen ? " split-screen" : ""}`}
+      ref={workspaceRef}
+      onContextMenu={(event) => openWorkspaceMenu(active ? "editor" : "blank", event)}
+    >
+      {tabs.length === 0 ? <WelcomeHome actions={welcomeActions ?? []} /> : (
+        <div className={`query-panes${splitOpen ? ` ${split?.axis}` : ""}`}>
+          {visualPanes.map((pane, index) => (
+            <Fragment key={pane}>
+              {index > 0 && split ? (
+                <div
+                  className="pane-split"
+                  role="separator"
+                  aria-orientation={split.axis === "column" ? "horizontal" : "vertical"}
+                  aria-label="Redimensionar as consultas"
+                  onPointerDown={(event) => {
+                    event.preventDefault();
+                    const host = event.currentTarget.parentElement;
+                    if (!host) return;
+                    const handle = event.currentTarget;
+                    handle.setPointerCapture(event.pointerId);
+                    const move = (next: PointerEvent) => {
+                      const rect = host.getBoundingClientRect();
+                      const raw = split.axis === "row"
+                        ? (next.clientX - rect.left) / rect.width
+                        : (next.clientY - rect.top) / rect.height;
+                      const nextSplit = { ...split, ratio: Math.min(0.8, Math.max(0.2, raw)) };
+                      splitRef.current = nextSplit;
+                      setSplit(nextSplit);
+                    };
+                    const stop = () => {
+                      handle.removeEventListener("pointermove", move);
+                      handle.removeEventListener("pointerup", stop);
+                      handle.removeEventListener("pointercancel", stop);
+                    };
+                    handle.addEventListener("pointermove", move);
+                    handle.addEventListener("pointerup", stop);
+                    handle.addEventListener("pointercancel", stop);
+                  }}
+                />
+              ) : null}
+              <div
+                className={`query-pane${focusedPane === pane ? " focused" : ""}${index === 0 && splitOpen ? " sized" : ""}`}
+                data-pane={pane}
+                style={index === 0 && split ? { flexBasis: `${Math.round(split.ratio * 1000) / 10}%` } : undefined}
+                onMouseDown={() => {
+                  if (focusedPaneRef.current === pane) return;
+                  const id = paneActive[pane];
+                  if (id) focusTab(id, pane);
+                }}
+              >
+                {renderPane(pane)}
+                {dropPreview?.pane === pane ? <div className={`tab-drop tab-drop-${dropPreview.zone}`} /> : null}
+              </div>
+            </Fragment>
+          ))}
+        </div>
+      )}
 
       {confirmSql ? (
         <Dialog title="Confirmar comando" onClose={() => setConfirmSql(null)}>
@@ -1355,6 +1681,12 @@ export function QueryWorkspace({
               <button type="button" role="menuitem" onClick={() => runEditorAction("paste")}><span>Colar</span><kbd>Ctrl+V</kbd></button>
               <div role="separator" />
               <button type="button" role="menuitem" onClick={() => runEditorAction("palette")}><span>Paleta de comandos…</span><kbd>Ctrl+Shift+P</kbd></button>
+              <div role="separator" />
+              <button type="button" role="menuitem" onClick={() => splitScreen("up")}><span>Dividir para cima</span></button>
+              <button type="button" role="menuitem" onClick={() => splitScreen("down")}><span>Dividir para baixo</span></button>
+              <button type="button" role="menuitem" onClick={() => splitScreen("left")}><span>Dividir à esquerda</span></button>
+              <button type="button" role="menuitem" onClick={() => splitScreen("right")}><span>Dividir à direita</span></button>
+              {splitOpen ? <button type="button" role="menuitem" onClick={joinPanes}><span>Juntar telas</span></button> : null}
             </>
           ) : (
             <>
@@ -1362,10 +1694,10 @@ export function QueryWorkspace({
               <button type="button" role="menuitem" onClick={() => { setWorkspaceMenu(null); addTab(true); }}><span>Novo arquivo de texto</span></button>
               <button type="button" role="menuitem" disabled={!onOpenSqlFile} onClick={() => { setWorkspaceMenu(null); onOpenSqlFile?.(); }}><span>Abrir arquivo SQL…</span><kbd>Ctrl+O</kbd></button>
               <div role="separator" />
-              <button type="button" role="menuitem" disabled><span>Dividir para cima</span></button>
-              <button type="button" role="menuitem" disabled><span>Dividir para baixo</span></button>
-              <button type="button" role="menuitem" disabled><span>Dividir à esquerda</span></button>
-              <button type="button" role="menuitem" disabled><span>Dividir à direita</span></button>
+              <button type="button" role="menuitem" onClick={() => splitScreen("up")}><span>Dividir para cima</span></button>
+              <button type="button" role="menuitem" onClick={() => splitScreen("down")}><span>Dividir para baixo</span></button>
+              <button type="button" role="menuitem" onClick={() => splitScreen("left")}><span>Dividir à esquerda</span></button>
+              <button type="button" role="menuitem" onClick={() => splitScreen("right")}><span>Dividir à direita</span></button>
             </>
           )}
         </div>,

@@ -14,6 +14,10 @@ export interface SqlEditorHandle {
   textToRun: () => string;
 }
 
+const sharedModels = new Map<string, SqlModel>();
+const sharedViews = new Map<string, SqlView>();
+let openEditors = 0;
+
 const editorCommands = {
   undo: "undo", redo: "redo",
   cut: "editor.action.clipboardCutAction",
@@ -51,8 +55,6 @@ export function SqlEditor({
 }) {
   const host = useRef<HTMLDivElement>(null);
   const instance = useRef<SqlCodeEditor>(null);
-  const models = useRef(new Map<string, SqlModel>());
-  const viewStates = useRef(new Map<string, SqlView>());
   const attachedId = useRef<string | null>(null);
   const context = useMemo(() => ({ engine, database, catalog, scope: catalogScope }), [engine, database, catalog, catalogScope]);
   const onChangeRef = useRef(onChange);
@@ -95,8 +97,12 @@ export function SqlEditor({
       return;
     }
     const monaco = ensureMonaco();
-    const model = monaco.editor.createModel(value, language);
-    models.current.set(modelId, model);
+    openEditors += 1;
+    let model = sharedModels.get(modelId);
+    if (!model || model.isDisposed()) {
+      model = monaco.editor.createModel(value, language);
+      sharedModels.set(modelId, model);
+    }
     attachedId.current = modelId;
     const editor: SqlCodeEditor = monaco.editor.create(node, {
       model,
@@ -195,11 +201,13 @@ export function SqlEditor({
       instance.current = null;
       subscription.dispose();
       editor.setModel(null);
-      for (const item of models.current.values()) item.dispose();
-      models.current.clear();
-      viewStates.current.clear();
       attachedId.current = null;
       editor.dispose();
+      openEditors -= 1;
+      if (openEditors > 0) return;
+      for (const item of sharedModels.values()) item.dispose();
+      sharedModels.clear();
+      sharedViews.clear();
     };
     // O editor vive enquanto a área de consulta está aberta. Cada aba guarda o próprio modelo.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -212,19 +220,19 @@ export function SqlEditor({
     const previous = attachedId.current;
     if (previous && previous !== modelId) {
       const state = editor.saveViewState();
-      if (state) viewStates.current.set(previous, state);
+      if (state) sharedViews.set(previous, state);
     }
-    let model = models.current.get(modelId);
+    let model = sharedModels.get(modelId);
     if (!model || model.isDisposed()) {
       model = monaco.editor.createModel(value, language);
-      models.current.set(modelId, model);
+      sharedModels.set(modelId, model);
     } else {
       if (model.getLanguageId() !== language) monaco.editor.setModelLanguage(model, language);
       if (model.getValue() !== value) model.setValue(value);
     }
     if (editor.getModel() !== model) {
       editor.setModel(model);
-      const state = viewStates.current.get(modelId);
+      const state = sharedViews.get(modelId);
       if (state) editor.restoreViewState(state);
       else editor.setPosition({ lineNumber: 1, column: 1 });
       if (autoFocus && !host.current?.closest(".is-hidden") && !document.querySelector("[aria-modal='true']")) {
@@ -235,10 +243,10 @@ export function SqlEditor({
     attachedId.current = modelId;
     const live = new Set((retainedModelIds ?? modelId).split("\n").filter(Boolean));
     live.add(modelId);
-    for (const [id, item] of models.current) {
+    for (const [id, item] of sharedModels) {
       if (live.has(id) || item.isDisposed()) continue;
-      viewStates.current.delete(id);
-      models.current.delete(id);
+      sharedViews.delete(id);
+      sharedModels.delete(id);
       item.dispose();
     }
   }, [autoFocus, language, modelId, retainedModelIds, value]);

@@ -2,7 +2,7 @@
   "name": "gideondb-vscode",
   "displayName": "GideonDB",
   "publisher": "MarcosAassis",
-  "version": "0.1.7",
+  "version": "0.1.9",
   "icon": "media/icon.png",
   "private": true,
   "description": "Consulta no VS Code e no Cursor, com as conexões do GideonDB ou com conexões criadas na extensão.",
@@ -18,7 +18,8 @@
   "main": "./dist/extension.js",
   "activationEvents": [
     "onView:gideondb.connections",
-    "onCommand:gideondb.run"
+    "onCommand:gideondb.run",
+    "onCommand:gideondb.newQuery"
   ],
   "contributes": {
     "viewsContainers": {
@@ -82,7 +83,7 @@
       {
         "command": "gideondb.addConnection",
         "title": "Nova conexão",
-        "icon": "$(add)",
+        "icon": "$(database)",
         "category": "GideonDB"
       },
       {
@@ -98,7 +99,7 @@
       {
         "command": "gideondb.newQuery",
         "title": "Nova consulta",
-        "icon": "$(add)",
+        "icon": "$(code)",
         "category": "GideonDB"
       },
       {
@@ -148,7 +149,26 @@
           "group": "inline"
         }
       ]
-    }
+    },
+    "keybindings": [
+      {
+        "command": "gideondb.newQuery",
+        "key": "ctrl+n",
+        "mac": "cmd+n",
+        "when": "focusedView == gideondb.connections"
+      },
+      {
+        "command": "gideondb.run",
+        "key": "f5",
+        "when": "gideondb.queryActive && !inDebugMode"
+      },
+      {
+        "command": "gideondb.run",
+        "key": "ctrl+enter",
+        "mac": "cmd+enter",
+        "when": "gideondb.queryActive"
+      }
+    ]
   },
   "scripts": {
     "build": "node esbuild.mjs",

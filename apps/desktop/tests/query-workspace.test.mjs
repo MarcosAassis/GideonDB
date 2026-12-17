@@ -446,13 +446,22 @@ test("QueryWorkspace: execução e cancelamento isolados por conexão", {
   assert.equal(await evaluate("document.querySelector('.query-result') === null"), true);
   await evaluate("window.dispatchEvent(new KeyboardEvent('keydown', { key: 'r', ctrlKey: true, cancelable: true }))");
   await waitFor(state, ({ rows }) => rows.includes("resultado B"), "Ctrl+R não restaurou os resultados");
+  await click("Exibir resultado");
+  await click("Primeira A");
+  await waitFor(state, ({ rows }) => rows.includes("primeira página A"), "Ocultar a grade de uma aba também ocultou a da outra");
+  await click("Consulta B");
+  assert.equal(await evaluate("document.querySelector('.query-result') === null"), true, "A grade oculta voltou ao trocar de aba");
+  await click("Executar");
+  const shownAgain = expectExecute((await expectCalls(6))[5], "b", "SELECT 202", "base_b");
+  await replyPage(5, shownAgain, "resultado B de novo");
+  await waitFor(state, ({ rows }) => rows.includes("resultado B de novo"), "Executar não reabriu a grade oculta");
 
   await open("b", "Lote B", "SELECT 501;\nSELECT 502");
   await click("Executar");
-  const firstBatch = expectExecute((await expectCalls(6))[5], "b", "SELECT 501", "base_b");
-  await replyPage(5, firstBatch, "lote 1");
-  const secondBatch = expectExecute((await expectCalls(7))[6], "b", "SELECT 502", "base_b");
-  await replyPage(6, secondBatch, "lote 2");
+  const firstBatch = expectExecute((await expectCalls(7))[6], "b", "SELECT 501", "base_b");
+  await replyPage(6, firstBatch, "lote 1");
+  const secondBatch = expectExecute((await expectCalls(8))[7], "b", "SELECT 502", "base_b");
+  await replyPage(7, secondBatch, "lote 2");
   await waitFor(
     () => evaluate("[...document.querySelectorAll('.result-sets .result-grid')].length"),
     (count) => count === 2,
@@ -483,8 +492,8 @@ test("QueryWorkspace: execução e cancelamento isolados por conexão", {
     editor.focus();
   })()`);
   await click("Executar");
-  const selectedOnly = expectExecute((await expectCalls(8))[7], "b", "SELECT 501", "base_b");
-  await replyPage(7, selectedOnly, "só a seleção");
+  const selectedOnly = expectExecute((await expectCalls(9))[8], "b", "SELECT 501", "base_b");
+  await replyPage(8, selectedOnly, "só a seleção");
   await waitFor(state, ({ rows }) => rows.includes("só a seleção"), "A seleção não foi a única consulta executada");
   assert.equal(await evaluate("document.querySelectorAll('.query-result-content .result-grid').length"), 1);
   await evaluate(`(() => {
@@ -542,7 +551,7 @@ test("QueryWorkspace: execução e cancelamento isolados por conexão", {
   assert.equal(await evaluate("document.querySelector('.query-tab.active .query-tab-dot').dataset.state"), "disconnected");
   await click("Conectar");
   assert.deepEqual(await evaluate("queryFixture.sessionCalls"), [["disconnect", "b"], ["connect", "b"]]);
-  assert.deepEqual((await state()).rows, ["resultado B"]);
+  assert.deepEqual((await state()).rows, ["resultado B de novo"]);
   await evaluate(`(() => {
     const active = document.querySelector(".query-tabs [aria-selected=true]");
     active.focus();
@@ -727,12 +736,41 @@ test("QueryWorkspace: execução e cancelamento isolados por conexão", {
   })()`);
   await waitFor(
     () => evaluate("document.querySelector('.workspace-menu')?.textContent ?? ''"),
-    (text) => text.includes("Nova consulta") && text.includes("Novo arquivo de texto") && text.includes("Abrir arquivo SQL") && !text.includes("Inspecionar"),
+    (text) => text.includes("Nova consulta") && text.includes("Novo arquivo de texto") && text.includes("Abrir arquivo SQL") && text.includes("Dividir à direita") && !text.includes("Inspecionar"),
     "A área sem consultas não abriu o menu esperado",
   );
   assert.match(await evaluate("document.querySelector('.query-welcome')?.textContent ?? ''"), /Mostrar todos os comandos/);
   assert.match(await evaluate("document.querySelector('.query-welcome')?.textContent ?? ''"), /Abrir a pasta/);
   assert.match(await evaluate("document.querySelector('.query-welcome')?.textContent ?? ''"), /Não Associado/);
+  await evaluate("[...document.querySelectorAll('.workspace-menu [role=menuitem]')].find((button) => button.textContent.includes('Dividir à direita')).click()");
+  await waitFor(
+    () => evaluate(`(() => {
+      const panes = [...document.querySelectorAll(".query-pane")];
+      const editors = panes.map((pane) => pane.querySelector(".sql-editor")?.getBoundingClientRect());
+      return {
+        panes: panes.length,
+        toolbars: document.querySelectorAll(".query-toolbar").length,
+        sideBySide: editors.length === 2 && editors[1].left >= editors[0].right - 8,
+      };
+    })()`),
+    (value) => value.panes === 2 && value.toolbars === 2 && value.sideBySide,
+    "Dividir à direita não mostrou duas consultas lado a lado",
+  );
+  await evaluate("document.querySelector('.query-pane [aria-label=\"Juntar telas\"]').click()");
+  await waitFor(() => evaluate("document.querySelectorAll('.query-pane').length"), (count) => count === 1, "Juntar telas não voltou para uma consulta");
+  await evaluate(`(() => {
+    const tab = document.querySelector(".query-tabs [role=tab]");
+    const pane = document.querySelector(".query-pane");
+    const start = tab.getBoundingClientRect();
+    const rect = pane.getBoundingClientRect();
+    const point = (type, x, y, buttons) => tab.dispatchEvent(new PointerEvent(type, {
+      bubbles: true, cancelable: true, pointerId: 1, button: 0, buttons, clientX: x, clientY: y,
+    }));
+    point("pointerdown", start.left + 12, start.top + 8, 1);
+    point("pointermove", rect.right - 20, rect.top + rect.height / 2, 1);
+    point("pointerup", rect.right - 20, rect.top + rect.height / 2, 0);
+  })()`);
+  await waitFor(() => evaluate("document.querySelectorAll('.query-pane').length"), (count) => count === 2, "Arrastar a aba para a borda direita não dividiu a tela");
   const restored = JSON.stringify({
     activeId: "restored",
     tabs: [{
