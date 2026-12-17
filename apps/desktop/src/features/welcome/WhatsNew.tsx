@@ -31,8 +31,7 @@ export function WhatsNew({
       >
         <h2>Novidades da versão {version}</h2>
         <ul className="news-list">
-          <li>A barra da consulta acompanha a largura. No lado estreito, os comandos ficam só com o ícone e a conexão encolhe.</li>
-          <li>Enter insere a linha na consulta em que o cursor está. Com a tela dividida, não passa para a outra aba.</li>
+          <li>A atualização encerra o Node desta instalação mesmo quando ele foi aberto pelo agente. Enquanto os arquivos são copiados, esse executável não volta a travar o instalador.</li>
         </ul>
         <label className="check-row">
           <input type="checkbox" checked={dismiss} onChange={(event) => setDismiss(event.target.checked)} />
