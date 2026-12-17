@@ -83,10 +83,12 @@ Var GideonHostAttempt
   !undef GideonAllowID
 !macroend
 
+!define MUI_CUSTOMFUNCTION_ABORT GideonRestoreDriverHost
+
 Function .onInstFailed
   !insertmacro GideonAllowDriverHost
 FunctionEnd
 
-Function .onUserAbort
+Function GideonRestoreDriverHost
   !insertmacro GideonAllowDriverHost
 FunctionEnd
