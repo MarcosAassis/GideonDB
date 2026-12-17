@@ -1,5 +1,5 @@
 import type { Catalog, Connection, QueryPage, ScriptGroup } from "@gideondb/contracts";
-import { Columns2, Database, Download, FoldHorizontal, PanelBottom, Play, Plug, Plus, RefreshCw, Save, Square, Star, Unplug, X } from "lucide-react";
+import { Columns2, Database, Download, FoldHorizontal, PanelBottom, Play, Plug, Plus, Save, Square, Star, Unplug, X } from "lucide-react";
 import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { createPortal } from "react-dom";
 import { api, errorMessage } from "../../app/api";
@@ -1281,18 +1281,19 @@ export function QueryWorkspace({
       {active ? (
         <div className="query-toolbar" role="group" aria-label="Comandos do editor">
           <div className="query-toolbar-group">
-            <button type="button" className="query-tool execute" disabled={active.running || pending !== null}
+            <button type="button" className="query-tool execute" aria-label="Executar" disabled={active.running || pending !== null}
               title="Executar (F5 ou Ctrl+Enter)" onClick={() => askRun(active)}>
-              <Play size={12} aria-hidden="true" />
-              Executar
+              <Play size={13} aria-hidden="true" />
+              <span className="query-tool-label">Executar</span>
             </button>
-            <button type="button" className="query-tool cancel" disabled={!active.running} title="Cancelar consulta" onClick={() => cancel()}>
+            <button type="button" className="query-tool cancel" aria-label="Cancelar" disabled={!active.running} title="Cancelar consulta" onClick={() => cancel()}>
               <Square size={11} aria-hidden="true" />
-              Cancelar
+              <span className="query-tool-label">Cancelar</span>
             </button>
             <button
               type="button"
               className="query-tool"
+              aria-label={tabConnected ? "Desconectar" : "Conectar"}
               disabled={!tabConnection || pending !== null || [...runs.current.values()].some((run) => run.connectionId === active.connectionId)}
               title={tabConnected ? `Desconectar ${tabName}${tabVersion ? ` · ${tabVersion}` : ""}. As abas desta conexão são desconectadas juntas.` : `Conectar ${tabName}`}
               onClick={() => {
@@ -1301,12 +1302,12 @@ export function QueryWorkspace({
                 else onConnect(tabConnection);
               }}
             >
-              {tabConnected ? <Unplug size={12} aria-hidden="true" /> : <Plug size={12} aria-hidden="true" />}
-              {tabConnected ? "Desconectar" : "Conectar"}
+              {tabConnected ? <Unplug size={13} aria-hidden="true" /> : <Plug size={13} aria-hidden="true" />}
+              <span className="query-tool-label">{tabConnected ? "Desconectar" : "Conectar"}</span>
             </button>
+          </div>
+          <div className="query-context">
             <label className="query-context-field">
-              <RefreshCw size={12} aria-hidden="true" />
-              <span>Alterar</span>
               <select
                 aria-label="Conexão da consulta"
                 title={tabName}
@@ -1322,9 +1323,7 @@ export function QueryWorkspace({
                 {tabConnection ? null : <option value={active.connectionId}>Conexão removida</option>}
               </select>
             </label>
-          </div>
-          <label className="query-context-field context-database">
-            <span>{databaseLabel}</span>
+            <label className={`query-context-field context-database${active.engine === "sqlserver" ? "" : " static"}`}>
             <select
               aria-label={`${databaseLabel} da consulta`}
               title={active.database ?? undefined}
@@ -1357,6 +1356,7 @@ export function QueryWorkspace({
               )}
             </select>
           </label>
+          </div>
           <div className="query-toolbar-group query-tool-icons">
             <button
               type="button" className="query-tool"

@@ -146,8 +146,15 @@ export function SqlEditor({
       cursorWatch.observe(document.body, { childList: true, subtree: true });
     }
     monaco.editor.setTheme(currentEditorTheme());
-    editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter, () => onRunRef.current());
+    const editorKey = editor.getId();
+    editor.createContextKey("gideonEditorId", editorKey);
+    const mine = `gideonEditorId == '${editorKey}'`;
+    editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter, () => {
+      if (!editor.hasTextFocus()) return;
+      onRunRef.current();
+    }, `editorTextFocus && ${mine}`);
     const breakLine = () => {
+      if (!editor.hasTextFocus()) return;
       const model = editor.getModel();
       const selections = editor.getSelections();
       if (!model || !selections?.length) return;
@@ -181,17 +188,22 @@ export function SqlEditor({
         positionColumn: position.column,
       })));
     };
-    const editing = "editorTextFocus && !suggestWidgetVisible";
+    const editing = `editorTextFocus && !suggestWidgetVisible && ${mine}`;
     editor.addCommand(monaco.KeyCode.Enter, breakLine, editing);
     editor.addCommand(monaco.KeyMod.Shift | monaco.KeyCode.Enter, breakLine, editing);
-    const addCursor = (action: string) => () => editor.trigger("gideon", action, null);
+    const addCursor = (action: string) => () => {
+      if (!editor.hasTextFocus()) return;
+      editor.trigger("gideon", action, null);
+    };
     editor.addCommand(
       monaco.KeyMod.Shift | monaco.KeyMod.Alt | monaco.KeyCode.UpArrow,
       addCursor("editor.action.insertCursorAbove"),
+      mine,
     );
     editor.addCommand(
       monaco.KeyMod.Shift | monaco.KeyMod.Alt | monaco.KeyCode.DownArrow,
       addCursor("editor.action.insertCursorBelow"),
+      mine,
     );
     const subscription = editor.onDidChangeModelContent(() => {
       onChangeRef.current(editor.getValue());

@@ -31,7 +31,8 @@ export function WhatsNew({
       >
         <h2>Novidades da versão {version}</h2>
         <ul className="news-list">
-          <li>Duas consultas da mesma conexão podem executar ao mesmo tempo. Cancelar uma não interrompe a outra.</li>
+          <li>A barra da consulta acompanha a largura. No lado estreito, os comandos ficam só com o ícone e a conexão encolhe.</li>
+          <li>Enter insere a linha na consulta em que o cursor está. Com a tela dividida, não passa para a outra aba.</li>
         </ul>
         <label className="check-row">
           <input type="checkbox" checked={dismiss} onChange={(event) => setDismiss(event.target.checked)} />

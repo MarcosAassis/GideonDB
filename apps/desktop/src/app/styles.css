@@ -889,6 +889,7 @@ button:disabled { cursor: not-allowed; }
 .query-panes.column { flex-direction: column; }
 .query-pane {
   position: relative;
+  container-type: inline-size;
   flex: 1;
   min-width: 0;
   min-height: 0;
@@ -999,20 +1000,31 @@ button:disabled { cursor: not-allowed; }
   display: flex;
   flex: none;
   align-items: center;
-  gap: 6px;
-  min-height: 31px;
-  padding: 2px 6px;
-  overflow-x: auto;
-  scrollbar-width: thin;
+  gap: 2px;
+  height: 28px;
+  min-height: 28px;
+  padding: 0 4px;
+  overflow: hidden;
   border-bottom: 1px solid var(--line);
-  background: var(--bg-raised);
+  background: var(--bg);
   white-space: nowrap;
 }
 .query-toolbar-group {
   display: inline-flex;
   flex: none;
   align-items: center;
+  gap: 1px;
+}
+.query-context {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  align-items: center;
   gap: 2px;
+}
+.query-tool-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .query-elapsed {
   margin-left: auto;
@@ -1033,19 +1045,21 @@ button:disabled { cursor: not-allowed; }
   font-variant-numeric: tabular-nums;
 }
 .query-tool {
+  position: relative;
   display: inline-flex;
   flex: none;
   align-items: center;
   justify-content: center;
   gap: 4px;
-  height: 24px;
-  padding: 0 5px;
+  height: 22px;
+  padding: 0 4px;
   border: 0;
   border-radius: 3px;
   background: transparent;
-  color: var(--text);
+  color: var(--text-muted);
   font-size: 12px;
 }
+.query-tool.execute { color: var(--text); }
 .query-tool:disabled { color: var(--text-faint); }
 .query-tool.execute svg { color: var(--ok); }
 .query-tool.cancel svg { color: var(--danger); }
@@ -1053,47 +1067,62 @@ button:disabled { cursor: not-allowed; }
 .query-tool:not(:disabled):hover,
 .query-tool[aria-pressed="true"] { background: var(--accent-soft); }
 .query-toolbar :is(button, select):focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
-.query-tool-icons { padding-left: 5px; border-left: 1px solid var(--line); }
-.query-tool-icons .query-tool { width: 25px; padding: 0; }
-.query-context-field.context-database {
-  padding-left: 8px;
-  border-left: 1px solid var(--line);
-}
-.context-database > span::after { content: ":"; }
-.query-toolbar .context-database select {
-  width: 132px;
-  border-color: var(--line);
-  background-color: var(--bg-sunken);
-}
+.query-tool-icons { margin-left: auto; }
+.query-tool-icons .query-tool { width: 22px; padding: 0; }
 .query-context-field {
   display: inline-flex;
-  flex: none;
+  flex: 1 1 120px;
+  min-width: 0;
+  max-width: 220px;
   align-items: center;
-  gap: 4px;
   color: var(--text-muted);
   font-size: 12px;
 }
+.query-context-field.context-database { flex-basis: 96px; max-width: 160px; }
 .query-context-field select {
   appearance: none;
-  height: 23px;
-  max-width: 132px;
+  width: 100%;
+  min-width: 0;
+  height: 22px;
   border: 1px solid transparent;
   border-radius: 2px;
   background-color: transparent;
   background-image:
     linear-gradient(45deg, transparent 50%, var(--text-muted) 50%),
     linear-gradient(135deg, var(--text-muted) 50%, transparent 50%);
-  background-position: calc(100% - 9px) center, calc(100% - 5px) center;
+  background-position: calc(100% - 8px) center, calc(100% - 4px) center;
   background-size: 4px 4px, 4px 4px;
   background-repeat: no-repeat;
-  padding: 0 16px 0 5px;
+  padding: 0 14px 0 4px;
   color: var(--text);
   font-size: 12px;
   text-overflow: ellipsis;
   cursor: pointer;
 }
-.query-context-field select:hover:not(:disabled) { border-color: var(--accent); }
+.query-context-field select:hover:not(:disabled) { background-color: color-mix(in srgb, CanvasText 8%, transparent); }
 .query-context-field select:disabled { cursor: default; color: var(--text-muted); opacity: 1; }
+.query-context-field.static { flex: 0 1 auto; max-width: 120px; }
+.query-context-field.static select {
+  background-image: none;
+  padding-right: 4px;
+  color: var(--text-muted);
+}
+@container (max-width: 640px) {
+  .query-tool-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+    border: 0;
+  }
+  .query-tool { width: 22px; padding: 0; }
+  .query-context-field.static { display: none; }
+  .query-context-field { max-width: none; }
+}
 .sql-editor-slot { flex: none; min-height: 120px; min-width: 0; border-bottom: 1px solid var(--line); }
 .sql-editor-slot.fill { flex: 1; min-height: 0; }
 .sql-editor { height: 100%; min-height: 0; }

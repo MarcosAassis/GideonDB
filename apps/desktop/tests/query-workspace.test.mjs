@@ -747,6 +747,25 @@ test("QueryWorkspace: execução e cancelamento isolados por conexão", {
     (value) => value.panes === 2 && value.toolbars === 2 && value.sideBySide,
     "Dividir à direita não mostrou duas consultas lado a lado",
   );
+  await evaluate(`(() => {
+    const editors = [...window.queryMonaco().editor.getEditors()].sort((left, right) =>
+      left.getContainerDomNode().getBoundingClientRect().left - right.getContainerDomNode().getBoundingClientRect().left);
+    editors[0].setValue("esquerda");
+    editors[1].setValue("direita");
+    editors[0].focus();
+    editors[0].setPosition({ lineNumber: 1, column: 9 });
+  })()`);
+  await send("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 });
+  await send("Input.dispatchKeyEvent", { type: "keyUp", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 });
+  await waitFor(
+    () => evaluate(`(() => {
+      const editors = [...window.queryMonaco().editor.getEditors()].sort((left, right) =>
+        left.getContainerDomNode().getBoundingClientRect().left - right.getContainerDomNode().getBoundingClientRect().left);
+      return { left: editors[0].getValue(), right: editors[1].getValue(), focus: editors[0].hasTextFocus() };
+    })()`),
+    (value) => value.left.replaceAll("\r\n", "\n") === "esquerda\n" && value.right === "direita" && value.focus,
+    "Enter na consulta da esquerda foi para a outra aba",
+  );
   await evaluate("document.querySelector('.query-pane [aria-label=\"Juntar telas\"]').click()");
   await waitFor(() => evaluate("document.querySelectorAll('.query-pane').length"), (count) => count === 1, "Juntar telas não voltou para uma consulta");
   await evaluate(`(() => {
