@@ -2,7 +2,7 @@
   "name": "gideondb-vscode",
   "displayName": "GideonDB",
   "publisher": "MarcosAassis",
-  "version": "0.1.10",
+  "version": "0.1.11",
   "icon": "media/icon.png",
   "private": true,
   "description": "Consulta no VS Code e no Cursor, com as conexões do GideonDB ou com conexões criadas na extensão.",

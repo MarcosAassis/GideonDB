@@ -132,14 +132,17 @@ A confirmação ajuda a evitar cliques acidentais; não é controle de permissõ
 ## 23. Versão 1.0.16
 - [x] A atualização encerra o Node desta instalação mesmo quando ele foi aberto com o caminho `\\?\`. Enquanto os arquivos são copiados, esse executável não volta a subir e travar o instalador.
 
-## 24. Consulta entre conexões
+## 24. Versão 1.0.17
+- [x] No filtro da coluna, se ela já está filtrada, dá para adicionar os valores marcados à seleção ou filtrar de novo.
+
+## 25. Consulta entre conexões
 - [ ] Fazer join somente leitura entre conexões já abertas, por exemplo SQL Server com Oracle. Cada trecho roda no próprio motor e o GideonDB junta as linhas em memória, por igualdade de chave. Filtros ficam dentro de cada trecho. Sem transação única, sem índice cruzado e sem gravar de um banco no outro.
 
-## 25. Extensão para o Cursor e o VS Code
+## 26. Extensão para o Cursor e o VS Code
 - [x] Instalar um `.vsix` no Cursor e no VS Code. O painel mostra as conexões e o catálogo já cadastrados. A consulta abre numa tela com editor, sugestões de palavras, schemas, tabelas e colunas, e grade. A grade carrega o resultado inteiro e segue a do aplicativo: seleção de células e linhas, filtro e ordenação na seta da coluna, soma e média, cópia e exportação. Pode usar as conexões do aplicativo ou criar conexões na própria extensão. Reaproveita o SQLite, o cofre de senhas e o host de drivers da instalação quando o aplicativo está presente. O servidor MCP do agente continua só para consulta de leitura.
 - [x] `Ctrl+N` abre uma consulta nova no painel ou na tela de consulta. Nova consulta e nova conexão usam ícones diferentes.
 - [x] `F5` na consulta executa o SQL e não abre a janela de seleção de depurador.
 - [ ] Publicar a extensão na loja do VS Code e do Cursor.
 
-## 26. Grupos de favoritos
+## 27. Grupos de favoritos
 - [ ] Organizar a consulta favorita no grupo arrastando-a ou selecionando-a, sem o combo que hoje fica em cada item.

@@ -85,7 +85,8 @@ const fixture = `
     if (!option) throw new Error('Valor ausente no filtro: ' + label);
     option.querySelector('input').click();
   };
-  window.filterApply = () => [...filterPanel().querySelectorAll('button')].find((button) => button.textContent === "OK").click();
+  window.filterApply = () => filterPanel().querySelector('[data-filter-action="replace"]').click();
+  window.filterAdd = () => filterPanel().querySelector('[data-filter-action="add"]').click();
   window.filterClear = () => [...filterPanel().querySelectorAll('button')].find((button) => button.textContent === "Limpar").click();
   window.filterSort = (label) => [...filterPanel().querySelectorAll('.result-column-filter-sort button')].find((button) => button.textContent.includes(label)).click();
   window.mount();
@@ -271,12 +272,18 @@ test("cópia acessível e filtro na grade virtualizada, sem backend", {
   await t.test("filtro preserva a numeração, lotes e virtualização; novo resultado limpa o estado", async () => {
     assert.ok((await evaluate("rowNumbers().length")) < 40);
     await evaluate("mount('A', 1000); openColumnFilter(1)");
+    assert.equal(await evaluate("filterPanel().querySelector('[data-filter-action=add]')"), null);
     await evaluate("filterSelectVisible(false); filterToggleLabel('NULL'); filterApply()");
     assert.deepEqual(await evaluate("rowNumbers()"), [2]);
     await evaluate("openColumnFilter(1)");
     await evaluate("filterSearch('alvo')");
     assert.equal(await evaluate("filterPanel().querySelector('[aria-live=polite]').textContent"), "2 selecionado(s)");
-    await evaluate("filterApply()");
+    assert.equal(await evaluate("filterPanel().querySelector('[data-filter-action=add]').textContent"), "Adicionar");
+    assert.equal(await evaluate("filterPanel().querySelector('[data-filter-action=replace]').textContent"), "Filtrar novamente");
+    await evaluate("filterAdd()");
+    assert.deepEqual(await evaluate("rowNumbers()"), [2, 42, 913]);
+    await evaluate("openColumnFilter(1)");
+    await evaluate("filterSearch('alvo'); filterApply()");
     assert.deepEqual(await evaluate("rowNumbers()"), [42, 913]);
     await evaluate("mount('A', 1200)");
     assert.deepEqual(await evaluate("rowNumbers()"), [42, 913]);

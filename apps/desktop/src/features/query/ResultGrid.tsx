@@ -505,15 +505,27 @@ function ResultGridView({ page, onExport, maximized = false, onToggleMaximize }:
     });
   }
 
-  function applyColumnFilter() {
+  function writeColumnFilter(selected: Set<string>) {
     if (!draft) return;
-    const allSelected = draft.values.length > 0 && draft.values.every(({ key }) => draft.selected.has(key));
     const next = new Map(columnFilters);
+    const allSelected = draft.values.length > 0 && draft.values.every(({ key }) => selected.has(key));
     if (allSelected) next.delete(draft.column);
-    else next.set(draft.column, new Set(draft.selected));
+    else next.set(draft.column, selected);
     setColumnFilters(next);
     resetView();
     closeContext(true);
+  }
+
+  function applyColumnFilter() {
+    if (!draft) return;
+    writeColumnFilter(new Set(draft.selected));
+  }
+
+  function addToColumnFilter() {
+    if (!draft) return;
+    const selected = new Set(columnFilters.get(draft.column));
+    for (const key of draft.selected) selected.add(key);
+    writeColumnFilter(selected);
   }
 
   function clearColumnFilter() {
@@ -920,7 +932,26 @@ function ResultGridView({ page, onExport, maximized = false, onToggleMaximize }:
               {!visibleDraftValues.length ? <p role="status">Nenhum valor encontrado.</p> : null}
             </div>
             <div className="result-column-filter-actions">
-              <button type="button" className="primary" onClick={applyColumnFilter}>OK</button>
+              {columnFilters.has(draft.column) ? (
+                <button
+                  type="button"
+                  data-filter-action="add"
+                  disabled={draft.selected.size === 0}
+                  title="Adicionar os valores marcados à seleção atual"
+                  onClick={addToColumnFilter}
+                >
+                  Adicionar
+                </button>
+              ) : null}
+              <button
+                type="button"
+                className="primary"
+                data-filter-action="replace"
+                title={columnFilters.has(draft.column) ? "Substituir o filtro desta coluna" : undefined}
+                onClick={applyColumnFilter}
+              >
+                {columnFilters.has(draft.column) ? "Filtrar novamente" : "OK"}
+              </button>
               <button type="button" onClick={clearColumnFilter}>Limpar</button>
               <button type="button" onClick={() => closeContext(true)}>Cancelar</button>
             </div>

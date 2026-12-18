@@ -479,7 +479,17 @@ export const gridClient = String.raw`
       }
       const actions = document.createElement("div");
       actions.className = "actions";
-      actions.append(action("OK", "primary", applyFilter), action("Limpar", "", clearFilter), action("Cancelar", "", () => { hideFilter(); grid.focus(); }));
+      const replace = action(filters.has(draft.column) ? "Filtrar novamente" : "OK", "primary", applyFilter);
+      replace.dataset.filterAction = "replace";
+      if (filters.has(draft.column)) replace.title = "Substituir o filtro desta coluna";
+      if (filters.has(draft.column)) {
+        const add = action("Adicionar", "", addFilter);
+        add.dataset.filterAction = "add";
+        add.title = "Adicionar os valores marcados à seleção atual";
+        add.disabled = draft.selected.size === 0;
+        actions.append(add);
+      }
+      actions.append(replace, action("Limpar", "", clearFilter), action("Cancelar", "", () => { hideFilter(); grid.focus(); }));
       if (page.rows.length > FILTER_CAP) {
         const note = document.createElement("p");
         note.textContent = "Valores distintos das primeiras " + FILTER_CAP.toLocaleString("pt-BR") + " linhas carregadas.";
@@ -514,11 +524,19 @@ export const gridClient = String.raw`
       sort = { column: draft.column, direction };
       finishViewChange();
     }
-    function applyFilter() {
-      const every = draft.values.length > 0 && draft.values.every((item) => draft.selected.has(item.key));
+    function writeFilter(selected) {
+      const every = draft.values.length > 0 && draft.values.every((item) => selected.has(item.key));
       if (every) filters.delete(draft.column);
-      else filters.set(draft.column, new Set(draft.selected));
+      else filters.set(draft.column, selected);
       finishViewChange();
+    }
+    function applyFilter() {
+      writeFilter(new Set(draft.selected));
+    }
+    function addFilter() {
+      const selected = new Set(filters.get(draft.column));
+      draft.selected.forEach((key) => selected.add(key));
+      writeFilter(selected);
     }
     function clearFilter() {
       filters.delete(draft.column);

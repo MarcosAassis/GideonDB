@@ -31,7 +31,7 @@ export function WhatsNew({
       >
         <h2>Novidades da versão {version}</h2>
         <ul className="news-list">
-          <li>A atualização encerra o Node desta instalação mesmo quando ele foi aberto pelo agente. Enquanto os arquivos são copiados, esse executável não volta a travar o instalador.</li>
+          <li>No filtro da coluna, se ela já está filtrada, dá para adicionar os valores marcados à seleção ou filtrar de novo.</li>
         </ul>
         <label className="check-row">
           <input type="checkbox" checked={dismiss} onChange={(event) => setDismiss(event.target.checked)} />
