@@ -1,0 +1,17 @@
+{
+  "name": "@gideondb/assistant-host",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "tsc -p tsconfig.json && node --test dist/codex.test.js dist/protocol.test.js dist/scope.test.js"
+  },
+  "dependencies": {
+    "@gideondb/contracts": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "typescript": "^5.7.3"
+  }
+}

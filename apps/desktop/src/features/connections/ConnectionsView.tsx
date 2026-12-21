@@ -1,4 +1,4 @@
-import type { AppSettings, Catalog, Connection, ConnectionGroup } from "@gideondb/contracts";
+import type { AppSettings, AssistantContext, Catalog, Connection, ConnectionGroup } from "@gideondb/contracts";
 import { engineLabel } from "@gideondb/dialects";
 import { ChevronDown, ChevronRight, FolderPlus, Plus, Search } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -39,6 +39,7 @@ export function ConnectionsView({
   workbenchRequest,
   onWorkbenchConsumed,
   onQueryMenu,
+  onAssistantContext,
   onOpenSqlFile,
   onCommandPalette,
   welcomeActions,
@@ -69,6 +70,7 @@ export function ConnectionsView({
   workbenchRequest: WorkbenchRequest | null;
   onWorkbenchConsumed: () => void;
   onQueryMenu: (state: QueryMenuState | null) => void;
+  onAssistantContext?: (context: AssistantContext | null) => void;
   onOpenSqlFile?: () => void;
   onCommandPalette?: () => void;
   welcomeActions?: { id: string; label: string; shortcut: string; run: () => void }[];
@@ -650,6 +652,7 @@ export function ConnectionsView({
               }}
               onStatus={onStatus}
               onTabDatabase={setTabDatabase}
+              onAssistantContext={onAssistantContext}
               onMenuState={onQueryMenu}
               onOpenSqlFile={onOpenSqlFile}
               onCommandPalette={onCommandPalette}

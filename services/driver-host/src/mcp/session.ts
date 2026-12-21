@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { Catalog, Engine, QueryPage, SslMode } from "@gideondb/contracts";
 import type { HostRegistry } from "../adapters/registry.js";
-import { readOnlyStatement } from "../safety/sql.js";
+import { explainReadOnlyStatement, readOnlyStatement } from "../safety/sql.js";
 import type { StoredConnection } from "./store.js";
 
 export interface SecretReader {
@@ -17,6 +17,7 @@ export interface PublicConnection {
 
 const OUTPUT_LIMIT = 120_000;
 const PAGE_SIZE = 1000;
+const MAX_RESULT_ROWS = 10_000;
 
 export function publicConnection(row: StoredConnection): PublicConnection {
   return {
@@ -64,13 +65,19 @@ export function formatColumns(schema: string, table: string, columns: string[]):
   return cap([`${schema}.${table}`, ...columns.map((column) => `- ${column}`)].join("\n"));
 }
 
-export function formatQueryResult(page: Pick<QueryPage, "columns" | "rows" | "durationMs" | "truncated">): string {
+export function formatQueryResult(
+  page: Pick<QueryPage, "columns" | "rows" | "durationMs" | "truncated">,
+  options: { limitedByRows?: boolean } = {},
+): string {
   const header = page.columns.map((column) => column.name).join(" | ");
   const lines = page.rows.map((row) => row.map((cell) => flattenCell(cell)).join(" | "));
   const shown = page.rows.length;
   const summary = `Leitura · ${shown} ${shown === 1 ? "linha" : "linhas"} · ${page.durationMs} ms`;
-  const note = page.truncated ? "O resultado foi limitado pelo motor, como no aplicativo." : "";
-  return [summary, note, header, ...lines].filter((line) => line !== "").join("\n");
+  const notes = [
+    page.truncated ? "O resultado foi limitado pelo motor, como no aplicativo." : "",
+    options.limitedByRows ? `O resultado foi limitado a ${MAX_RESULT_ROWS} linhas pela assistente; existem mais linhas.` : "",
+  ].filter((line) => line !== "");
+  return cap([summary, ...notes, header, ...lines].filter((line) => line !== "").join("\n"), shown);
 }
 
 function flattenCell(value: string | null): string {
@@ -87,11 +94,14 @@ function asPage(value: unknown): QueryPage {
   return value as QueryPage;
 }
 
-function cap(text: string): string {
+function cap(text: string, shownRows?: number): string {
   if (text.length <= OUTPUT_LIMIT) {
     return text;
   }
-  return `${text.slice(0, OUTPUT_LIMIT)}\n… lista truncada`;
+  const detail = shownRows === undefined
+    ? "a lista excedeu o limite de texto"
+    : `após ${shownRows} linhas`;
+  return `${text.slice(0, OUTPUT_LIMIT)}\n[Saída truncada ${detail}; o texto completo não foi enviado à assistente.]`;
 }
 
 function hideSecret(error: unknown, secret: string): Error {
@@ -184,6 +194,19 @@ export class AgentCatalog {
   async query(connectionId: string, sql: string, database?: string): Promise<string> {
     const row = this.store.requireGranted(connectionId);
     const statement = readOnlyStatement(sql, row.engine === "mysql" ? "mysql" : undefined);
+    return this.executeReadOnly(row, statement, database);
+  }
+
+  async explain(connectionId: string, sql: string, database?: string): Promise<string> {
+    const row = this.store.requireGranted(connectionId);
+    if (row.engine !== "postgres" && row.engine !== "mysql") {
+      throw new Error("O plano seguro da assistente está disponível somente para PostgreSQL e MySQL nesta versão.");
+    }
+    const statement = explainReadOnlyStatement(sql, row.engine === "mysql" ? "mysql" : undefined);
+    return this.executeReadOnly(row, statement, database);
+  }
+
+  private async executeReadOnly(row: StoredConnection, statement: string, database?: string): Promise<string> {
     await this.ensure(row);
     const queryId = `agent-${randomUUID()}`;
     const params: Record<string, unknown> = {
@@ -203,9 +226,10 @@ export class AgentCatalog {
     }
     try {
       let page = asPage(await this.registry.call("executeQuery", params));
-      const rows = [...page.rows];
+      const rows = page.rows.slice(0, MAX_RESULT_ROWS);
       let columns = page.columns;
-      while (!page.done) {
+      let limitedByRows = rows.length >= MAX_RESULT_ROWS && !page.done;
+      while (!page.done && rows.length < MAX_RESULT_ROWS) {
         const offset = page.fetched;
         page = asPage(await this.registry.call("fetchPage", {
           engine: row.engine,
@@ -216,12 +240,20 @@ export class AgentCatalog {
         if (columns.length === 0) {
           columns = page.columns;
         }
-        rows.push(...page.rows);
+        rows.push(...page.rows.slice(0, Math.max(0, MAX_RESULT_ROWS - rows.length)));
         if (page.fetched === offset && page.rows.length === 0) {
           break;
         }
       }
-      return formatQueryResult({ ...page, columns, rows });
+      limitedByRows ||= rows.length >= MAX_RESULT_ROWS && (!page.done || (page.rowCount !== null && page.rowCount > rows.length));
+      if (limitedByRows && !page.done) {
+        await this.registry.call("cancelQuery", {
+          engine: row.engine,
+          connectionId: row.id,
+          queryId,
+        }).catch(() => undefined);
+      }
+      return formatQueryResult({ ...page, columns, rows }, { limitedByRows });
     } catch (error) {
       const message = error instanceof Error ? error.message : "Falha ao consultar.";
       throw new Error(message);

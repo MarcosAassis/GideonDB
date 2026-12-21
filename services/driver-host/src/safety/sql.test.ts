@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { DriverError } from "../adapters/types.js";
-import { leadingKeyword, readOnlyStatement, singleStatement } from "./sql.js";
+import { explainReadOnlyStatement, leadingKeyword, readOnlyStatement, singleStatement } from "./sql.js";
 
 test("aceita um select com ponto e vírgula e comentário final", () => {
   assert.equal(singleStatement("  select 1;  -- fim\n"), "select 1");
@@ -66,5 +66,17 @@ test("o agente aceita consulta de leitura e recusa gravação", () => {
     "explain delete from pedidos",
   ]) {
     assert.throws(() => readOnlyStatement(sql), /consulta de leitura|FOR UPDATE|uma instrução/);
+  }
+});
+
+test("a assistente só aceita plano EXPLAIN simples e sem ANALYZE", () => {
+  assert.equal(explainReadOnlyStatement("EXPLAIN SELECT 1"), "EXPLAIN SELECT 1");
+  assert.equal(explainReadOnlyStatement("EXPLAIN WITH cte AS (SELECT 1) SELECT * FROM cte"), "EXPLAIN WITH cte AS (SELECT 1) SELECT * FROM cte");
+  for (const sql of [
+    "EXPLAIN ANALYZE SELECT 1",
+    "EXPLAIN UPDATE pedidos SET nome = 'a'",
+    "EXPLAIN (FORMAT JSON) SELECT 1",
+  ]) {
+    assert.throws(() => explainReadOnlyStatement(sql), /EXPLAIN|plano|analyze|leitura/);
   }
 });

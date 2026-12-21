@@ -9,10 +9,11 @@ function server() {
     tables: async () => "pedidos",
     columns: async () => "id",
     query: async (_id: string, sql: string) => `resultado ${sql}`,
+    explain: async (_id: string, sql: string) => `plano ${sql}`,
   });
 }
 
-test("anuncia só ferramentas de metadados", async () => {
+test("anuncia ferramentas somente leitura, incluindo plano seguro", async () => {
   const mcp = server();
   const opened = JSON.parse((await mcp.handleLine(JSON.stringify({
     jsonrpc: "2.0",
@@ -24,7 +25,7 @@ test("anuncia só ferramentas de metadados", async () => {
   assert.equal(await mcp.handleLine(JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" })), null);
   const listed = JSON.parse((await mcp.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list" }))) ?? "{}");
   const names = listed.result.tools.map((tool: { name: string }) => tool.name);
-  assert.deepEqual(names, ["list_connections", "list_schemas", "list_tables", "read_query", "list_columns"]);
+  assert.deepEqual(names, ["list_connections", "list_schemas", "list_tables", "read_query", "list_columns", "explain_query"]);
 });
 
 test("recusa SQL e devolve o erro da ferramenta", async () => {
@@ -52,4 +53,11 @@ test("recusa SQL e devolve o erro da ferramenta", async () => {
     params: { name: "read_query", arguments: { connectionId: "c1", sql: "select 1" } },
   }))) ?? "{}");
   assert.equal(query.result.content[0].text, "resultado select 1");
+  const plan = JSON.parse((await mcp.handleLine(JSON.stringify({
+    jsonrpc: "2.0",
+    id: 6,
+    method: "tools/call",
+    params: { name: "explain_query", arguments: { connectionId: "c1", sql: "EXPLAIN SELECT 1" } },
+  }))) ?? "{}");
+  assert.equal(plan.result.content[0].text, "plano EXPLAIN SELECT 1");
 });

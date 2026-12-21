@@ -409,10 +409,10 @@ export const gridClient = String.raw`
       const search = filterBox.querySelector("input");
       if (search) search.focus();
     }
-    function distinct(column) {
+    function distinct(column, maxRows = FILTER_CAP) {
       const seen = new Set();
       const values = [];
-      const limit = Math.min(page.rows.length, FILTER_CAP);
+      const limit = Math.min(page.rows.length, maxRows);
       for (let index = 0; index < limit; index += 1) {
         const raw = page.rows[index][column];
         const key = cellKey(raw);
@@ -426,6 +426,22 @@ export const gridClient = String.raw`
         return left.label.localeCompare(right.label, "pt-BR", { numeric: true });
       });
       return values;
+    }
+    function loadAllFilterValues() {
+      if (!draft || !page) return;
+      const values = distinct(draft.column, page.rows.length);
+      const active = filters.get(draft.column);
+      const selected = new Set(draft.selected);
+      const known = new Set(draft.values.map((item) => item.key));
+      const term = draft.search.trim().toLowerCase();
+      values.forEach((item) => {
+        if (known.has(item.key)) return;
+        if (term && !item.label.toLowerCase().includes(term)) return;
+        if (!filters.has(draft.column) || active.has(item.key)) selected.add(item.key);
+      });
+      draft.values = values;
+      draft.selected = selected;
+      paintFilter();
     }
     function visibleDraft() {
       const term = draft.search.trim().toLowerCase();
@@ -442,6 +458,27 @@ export const gridClient = String.raw`
       sortDown.type = "button";
       sortDown.textContent = "Classificação decrescente";
       sortDown.addEventListener("click", () => applySort("descending"));
+      const sortGroup = document.createElement("div");
+      sortGroup.className = "sort";
+      sortGroup.setAttribute("role", "group");
+      sortGroup.setAttribute("aria-label", "Ordenação");
+      sortGroup.append(sortUp, sortDown);
+      const filterGroup = document.createElement("div");
+      filterGroup.className = "filter-actions";
+      filterGroup.setAttribute("role", "group");
+      filterGroup.setAttribute("aria-label", "Ações do filtro");
+      const additional = filters.has(draft.column)
+        ? [...draft.selected].filter((key) => !filters.get(draft.column).has(key)).length
+        : 0;
+      if (filters.has(draft.column)) {
+        const add = action(additional ? "Adicionar (" + additional + ")" : "Adicionar", "", addFilter);
+        add.dataset.filterAction = "add";
+        add.title = additional
+          ? "Adicionar " + additional + " valor(es) à seleção atual"
+          : "Nenhum valor novo para adicionar";
+        add.disabled = additional === 0;
+        filterGroup.append(add);
+      }
       const search = document.createElement("input");
       search.type = "search";
       search.placeholder = "Pesquisar";
@@ -479,22 +516,27 @@ export const gridClient = String.raw`
       }
       const actions = document.createElement("div");
       actions.className = "actions";
-      const replace = action(filters.has(draft.column) ? "Filtrar novamente" : "OK", "primary", applyFilter);
+      const replace = action("Aplicar filtro", "primary", applyFilter);
       replace.dataset.filterAction = "replace";
-      if (filters.has(draft.column)) replace.title = "Substituir o filtro desta coluna";
-      if (filters.has(draft.column)) {
-        const add = action("Adicionar", "", addFilter);
-        add.dataset.filterAction = "add";
-        add.title = "Adicionar os valores marcados à seleção atual";
-        add.disabled = draft.selected.size === 0;
-        actions.append(add);
-      }
+      replace.title = "Filtrar só pelos valores marcados";
       actions.append(replace, action("Limpar", "", clearFilter), action("Cancelar", "", () => { hideFilter(); grid.focus(); }));
+      const parts = [sortGroup];
+      if (filterGroup.childElementCount) parts.push(filterGroup);
       if (page.rows.length > FILTER_CAP) {
         const note = document.createElement("p");
-        note.textContent = "Valores distintos das primeiras " + FILTER_CAP.toLocaleString("pt-BR") + " linhas carregadas.";
-        filterBox.append(sortUp, sortDown, search, count, note, list, actions);
-      } else filterBox.append(sortUp, sortDown, search, count, list, actions);
+        note.append("Mostrando valores distintos das primeiras " + FILTER_CAP.toLocaleString("pt-BR") + " linhas carregadas. ");
+        const load = document.createElement("button");
+        load.type = "button";
+        load.dataset.filterAction = "load-all";
+        load.textContent = "Carregar todos";
+        load.addEventListener("click", loadAllFilterValues);
+        note.append(load);
+        parts.push(search, count, note, list, actions);
+        filterBox.append(...parts);
+      } else {
+        parts.push(search, count, list, actions);
+        filterBox.append(...parts);
+      }
       filterBox.onkeydown = (event) => {
         if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); hideFilter(); grid.focus(); }
       };

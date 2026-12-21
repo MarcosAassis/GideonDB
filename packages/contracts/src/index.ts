@@ -254,3 +254,5 @@ export interface HostResponse {
   result?: unknown;
   error?: HostErrorBody;
 }
+
+export * from "./assistant.js";

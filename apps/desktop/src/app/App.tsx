@@ -1,9 +1,10 @@
-import type { AppSettings, ThemePreference } from "@gideondb/contracts";
+import type { AppSettings, AssistantContext, AssistantSqlSuggestion, ThemePreference } from "@gideondb/contracts";
 import { getVersion } from "@tauri-apps/api/app";
 import { open } from "@tauri-apps/plugin-dialog";
-import { Bot, Database, Download, FileCode2, History, Monitor, Moon, PanelLeftClose, Settings, Star, Sun } from "lucide-react";
+import { Bot, Database, Download, FileCode2, History, Monitor, Moon, PanelLeftClose, Settings, Sparkles, Star, Sun } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AgentPanel } from "../features/agent/AgentPanel";
+import { AssistantPanel } from "../features/assistant/AssistantPanel";
 import { ConnectionsView } from "../features/connections/ConnectionsView";
 import { FavoritesView } from "../features/favorites/FavoritesView";
 import { HistoryView } from "../features/history/HistoryView";
@@ -23,10 +24,11 @@ import { TopMenu } from "./TopMenu";
 import { updateStatus, useAppUpdate } from "./updates";
 import { applyZoom, readZoom, zoomFromKey } from "./zoom";
 
-type Sidebar = "connections" | "agent" | "history" | "favorites" | "scripts" | "settings";
+type Sidebar = "connections" | "assistant" | "agent" | "history" | "favorites" | "scripts" | "settings";
 
 const PANEL_TITLES: Record<Sidebar, string> = {
   connections: "Conexões",
+  assistant: "Gideon",
   agent: "Agente",
   history: "Histórico",
   favorites: "Favoritos",
@@ -44,10 +46,12 @@ interface PendingSql {
   database?: string | null;
   filePath?: string | null;
   groupId?: string | null;
+  forceNewTab?: boolean;
 }
 
 const NAV = [
   { id: "connections" as const, label: "Conexões", icon: Database, enabled: true, phase: "" },
+  { id: "assistant" as const, label: "Gideon", icon: Sparkles, enabled: true, phase: "" },
   { id: "agent" as const, label: "Agente", icon: Bot, enabled: true, phase: "" },
   { id: "history" as const, label: "Histórico", icon: History, enabled: true, phase: "" },
   { id: "favorites" as const, label: "Favoritos", icon: Star, enabled: true, phase: "" },
@@ -80,6 +84,7 @@ function Shell() {
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [bootError, setBootError] = useState<string | null>(null);
   const [sidebar, setSidebar] = useState<Sidebar>("connections");
+  const [assistantContext, setAssistantContext] = useState<AssistantContext | null>(null);
   const [connectionsOpen, setConnectionsOpen] = useState(true);
   const [cascadeNode, setCascadeNode] = useState<HTMLDivElement | null>(null);
   const [pendingSql, setPendingSql] = useState<PendingSql | null>(null);
@@ -277,6 +282,22 @@ function Shell() {
   }, [overrides]);
   const clearPendingSql = useCallback(() => setPendingSql(null), []);
 
+  const openAssistantSuggestion = useCallback((suggestion: AssistantSqlSuggestion) => {
+    if (!suggestion.connectionId) {
+      pushToast("error", "A sugestão precisa de uma conexão da aba atual para abrir no editor.");
+      return;
+    }
+    setPendingSql({
+      connectionId: suggestion.connectionId,
+      sql: suggestion.sql,
+      database: suggestion.database,
+      token: Date.now(),
+      forceNewTab: true,
+    });
+    setSidebar("connections");
+    setConnectionsOpen(true);
+  }, [pushToast]);
+
   async function closeNews(dismiss: boolean) {
     if (dismiss && appVersion) {
       try {
@@ -384,6 +405,7 @@ function Shell() {
     view: [
       { id: "palette", label: "Paleta de comandos…", shortcut: bound("palette"), run: () => setPaletteOpen(true) }, null,
       { id: "connections", label: panelOpen && sidebar === "connections" ? "Ocultar painel de conexões" : "Mostrar painel de conexões", shortcut: bound("toggle-connections"), run: toggleConnections },
+      { id: "assistant", label: panelOpen && sidebar === "assistant" ? "Ocultar painel da Gideon" : "Mostrar painel da Gideon", run: () => showSidebar("assistant") },
       { id: "agent", label: panelOpen && sidebar === "agent" ? "Ocultar painel do agente" : "Mostrar painel do agente", run: () => showSidebar("agent") },
       { id: "results", label: currentQuery?.resultsOpen ? "Ocultar resultados" : "Mostrar resultados", shortcut: bound("toggle-results"), disabled: !currentQuery, run: () => runQueryCommand("toggle-results") },
       { id: "history", label: "Histórico de consultas", run: () => showSidebar("history") },
@@ -473,7 +495,11 @@ function Shell() {
               <PanelLeftClose size={16} />
             </button>
           </header>
-          {sidebar === "agent" ? (
+          {sidebar === "assistant" ? (
+            <div className="panel-body">
+              <AssistantPanel context={assistantContext} onOpenInEditor={openAssistantSuggestion} />
+            </div>
+          ) : sidebar === "agent" ? (
             <div className="panel-body">
               <AgentPanel
                 settings={settings}
@@ -577,6 +603,7 @@ function Shell() {
             nextQueryShortcut={shortcutFor("next-query", overrides)}
             previousQueryShortcut={shortcutFor("previous-query", overrides)}
             closeQueryShortcut={shortcutFor("close-query", overrides)}
+            onAssistantContext={setAssistantContext}
           />
         </div>
       </main>

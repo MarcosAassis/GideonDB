@@ -2,7 +2,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use serde_json::Value;
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::connection_service::{self, PreparedSession};
 use crate::mcp_config::{self, InstallMcpResult, McpClientStatus};
@@ -10,10 +10,11 @@ use crate::db::{ConnectionRecord, GroupRecord};
 use crate::driver_host::DriverHost;
 use crate::error::AppError;
 use crate::models::{
-    AppPaths, AppSettings, CancelSqlRequest, Catalog, ConnectRequest, DatabaseCatalogRequest, Engine, ExecuteSqlRequest,
-    FetchPageRequest,
+    AppPaths, AppSettings, AssistantConversation, AssistantConversationSummary, AssistantSnippet,
+    CancelSqlRequest, Catalog, ConnectRequest, DatabaseCatalogRequest, Engine, ExecuteSqlRequest, FetchPageRequest,
     FavoriteRequest, HistoryEntry, QueryPage, SaveConnectionRequest, SaveScriptRequest, ScriptEntry,
-    TableColumnsRequest, TestConnectionResult, UpdateSettingsRequest,
+    SaveAssistantConversationRequest, SaveAssistantSnippetRequest, TableColumnsRequest, TestConnectionResult,
+    UpdateSettingsRequest,
 };
 use crate::AppState;
 
@@ -583,6 +584,104 @@ pub async fn clear_history(state: State<'_, AppState>) -> Result<(), AppError> {
 }
 
 #[tauri::command]
+pub async fn list_assistant_conversations(state: State<'_, AppState>) -> Result<Vec<AssistantConversationSummary>, AppError> {
+    let db = Arc::clone(&state.db);
+    block(move || lock_db(&db)?.list_assistant_conversations(200)).await
+}
+
+#[tauri::command]
+pub async fn get_assistant_conversation(state: State<'_, AppState>, id: String) -> Result<Option<AssistantConversation>, AppError> {
+    let db = Arc::clone(&state.db);
+    block(move || lock_db(&db)?.get_assistant_conversation(id.trim())).await
+}
+
+#[tauri::command]
+pub async fn save_assistant_conversation(
+    state: State<'_, AppState>,
+    input: SaveAssistantConversationRequest,
+) -> Result<AssistantConversationSummary, AppError> {
+    let db = Arc::clone(&state.db);
+    block(move || {
+        let title = input.title.trim();
+        if title.is_empty() {
+            return Err(AppError::message("Informe um título para a conversa."));
+        }
+        if title.chars().count() > 160 {
+            return Err(AppError::message("O título da conversa pode ter no máximo 160 caracteres."));
+        }
+        if input.messages.is_empty() || input.messages.len() > 100 {
+            return Err(AppError::message("A conversa precisa ter entre 1 e 100 mensagens."));
+        }
+        for message in &input.messages {
+            if !matches!(message.role.as_str(), "user" | "assistant" | "tool") {
+                return Err(AppError::message("A conversa contém uma mensagem inválida."));
+            }
+            if message.content.trim().is_empty() || message.content.chars().count() > 100_000 {
+                return Err(AppError::message("Uma mensagem da conversa está vazia ou grande demais."));
+            }
+        }
+        let id = input
+            .id
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(ToOwned::to_owned)
+            .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+        lock_db(&db)?.save_assistant_conversation(&id, title, &input.messages, input.temporary)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn delete_assistant_conversation(state: State<'_, AppState>, id: String) -> Result<(), AppError> {
+    let db = Arc::clone(&state.db);
+    block(move || lock_db(&db)?.delete_assistant_conversation(id.trim())).await
+}
+
+#[tauri::command]
+pub async fn list_assistant_snippets(state: State<'_, AppState>) -> Result<Vec<AssistantSnippet>, AppError> {
+    let db = Arc::clone(&state.db);
+    block(move || lock_db(&db)?.list_assistant_snippets(200)).await
+}
+
+#[tauri::command]
+pub async fn save_assistant_snippet(
+    state: State<'_, AppState>,
+    input: SaveAssistantSnippetRequest,
+) -> Result<AssistantSnippet, AppError> {
+    let db = Arc::clone(&state.db);
+    block(move || {
+        let title = input.title.trim();
+        let content = input.content.trim();
+        if title.is_empty() || title.chars().count() > 160 {
+            return Err(AppError::message("O título do trecho é obrigatório e pode ter no máximo 160 caracteres."));
+        }
+        if content.is_empty() || content.chars().count() > 100_000 {
+            return Err(AppError::message("O trecho está vazio ou grande demais."));
+        }
+        let conversation_id = input
+            .conversation_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty());
+        let guard = lock_db(&db)?;
+        if let Some(id) = conversation_id {
+            if guard.get_assistant_conversation(id)?.is_none() {
+                return Err(AppError::message("A conversa vinculada ao trecho não foi encontrada."));
+            }
+        }
+        guard.save_assistant_snippet(&uuid::Uuid::new_v4().to_string(), title, content, conversation_id)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn delete_assistant_snippet(state: State<'_, AppState>, id: String) -> Result<(), AppError> {
+    let db = Arc::clone(&state.db);
+    block(move || lock_db(&db)?.delete_assistant_snippet(id.trim())).await
+}
+
+#[tauri::command]
 pub async fn list_favorites(state: State<'_, AppState>) -> Result<Vec<String>, AppError> {
     let db = Arc::clone(&state.db);
     block(move || lock_db(&db)?.list_favorites()).await
@@ -926,6 +1025,51 @@ pub async fn ping_driver_host(state: State<'_, AppState>) -> Result<bool, AppErr
         Ok(true)
     })
     .await
+}
+
+const ASSISTANT_TIMEOUT: Duration = Duration::from_secs(180);
+
+#[tauri::command]
+pub async fn assistant_run(app: AppHandle, state: State<'_, AppState>, request: Value) -> Result<Value, AppError> {
+    let assistant = Arc::clone(&state.assistant);
+    let license = Arc::clone(&state.assistant_license);
+    block(move || {
+        license.ensure_enabled()?;
+        assistant.run(request, ASSISTANT_TIMEOUT, move |event| {
+            let _ = app.emit("gideon-assistant-event", event);
+        })
+    }).await
+}
+
+#[tauri::command]
+pub async fn assistant_cancel(state: State<'_, AppState>, request_id: String) -> Result<Value, AppError> {
+    let assistant = Arc::clone(&state.assistant);
+    block(move || assistant.cancel(request_id)).await
+}
+
+#[tauri::command]
+pub async fn assistant_status(state: State<'_, AppState>) -> Result<Value, AppError> {
+    let assistant = Arc::clone(&state.assistant);
+    block(move || assistant.status()).await
+}
+
+#[tauri::command]
+pub async fn assistant_auth_status(state: State<'_, AppState>) -> Result<Value, AppError> {
+    let assistant = Arc::clone(&state.assistant);
+    let license = Arc::clone(&state.assistant_license);
+    block(move || {
+        license.ensure_enabled()?;
+        assistant.auth_status()
+    }).await
+}
+
+#[tauri::command]
+pub async fn assistant_license_status(state: State<'_, AppState>) -> Result<Value, AppError> {
+    let license = Arc::clone(&state.assistant_license);
+    block(move || {
+        serde_json::to_value(license.status())
+            .map_err(|_| AppError::message("Não foi possível verificar a licença local da assistente."))
+    }).await
 }
 
 #[cfg(test)]

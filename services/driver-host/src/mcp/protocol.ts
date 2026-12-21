@@ -7,6 +7,7 @@ const TOOL_KEYS: Record<string, Set<string>> = {
   list_tables: new Set(["connectionId", "schema", "database"]),
   list_columns: new Set(["connectionId", "schema", "table", "database"]),
   read_query: new Set(["connectionId", "sql", "database"]),
+  explain_query: new Set(["connectionId", "sql", "database"]),
 };
 
 const TOOLS = [
@@ -68,6 +69,20 @@ const TOOLS = [
       },
     },
   },
+  {
+    name: "explain_query",
+    description: "Gera um plano somente leitura para uma consulta liberada. Aceita EXPLAIN SELECT/WITH/SHOW/DESCRIBE/TABLE/VALUES, sem ANALYZE. PostgreSQL e MySQL são suportados nesta primeira versão.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      required: ["connectionId", "sql"],
+      properties: {
+        connectionId: { type: "string" },
+        sql: { type: "string" },
+        database: { type: "string" },
+      },
+    },
+  },
 ];
 
 interface RpcMessage {
@@ -80,7 +95,7 @@ interface RpcMessage {
 export class McpServer {
   private opened = false;
 
-  constructor(private readonly catalog: Pick<AgentCatalog, "connections" | "schemas" | "tables" | "columns" | "query">) {}
+  constructor(private readonly catalog: Pick<AgentCatalog, "connections" | "schemas" | "tables" | "columns" | "query" | "explain">) {}
 
   async handleLine(line: string): Promise<string | null> {
     const trimmed = line.trim();
@@ -169,6 +184,9 @@ export class McpServer {
     if (name === "read_query") {
       return this.catalog.query(connectionId, requireSql(args.sql), optionalName(args.database, "Banco"));
     }
+    if (name === "explain_query") {
+      return this.catalog.explain(connectionId, requireSql(args.sql), optionalName(args.database, "Banco"));
+    }
     throw new Error("O GideonDB lista metadados e executa consulta de leitura. Gravação não é aceita.");
   }
 }
@@ -187,7 +205,7 @@ function asArgs(value: unknown, tool: string): Record<string, unknown> {
   const record = asRecord(value);
   const allowed = TOOL_KEYS[tool] ?? new Set<string>();
   for (const key of Object.keys(record)) {
-    if ((key === "sql" || key === "query" || key === "statement") && tool !== "read_query") {
+    if ((key === "sql" || key === "query" || key === "statement") && tool !== "read_query" && tool !== "explain_query") {
       throw new Error("O GideonDB não executa SQL por esta ferramenta.");
     }
     if (!allowed.has(key)) {

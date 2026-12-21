@@ -1,7 +1,17 @@
 import { invoke } from "@tauri-apps/api/core";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
   AppPaths,
   AppSettings,
+  AssistantAuthStatus,
+  AssistantConversation,
+  AssistantConversationSummary,
+  AssistantEvent,
+  AssistantLicenseStatus,
+  AssistantRequest,
+  AssistantRunResult,
+  AssistantSnippet,
+  AssistantStatus,
   InstallMcpResult,
   McpClient,
   McpClientStatus,
@@ -45,6 +55,13 @@ export const api = {
   removeMcp: (client: McpClient) => invoke<InstallMcpResult>("remove_mcp", { client }),
   appPaths: () => invoke<AppPaths>("app_paths"),
   pingDriverHost: () => invoke<boolean>("ping_driver_host"),
+  assistantRun: (request: AssistantRequest) => invoke<AssistantRunResult>("assistant_run", { request }),
+  assistantCancel: (requestId: string) => invoke<unknown>("assistant_cancel", { requestId }),
+  assistantStatus: () => invoke<AssistantStatus>("assistant_status"),
+  assistantAuthStatus: () => invoke<AssistantAuthStatus>("assistant_auth_status"),
+  assistantLicenseStatus: () => invoke<AssistantLicenseStatus>("assistant_license_status"),
+  onAssistantEvent: (handler: (event: AssistantEvent) => void): Promise<UnlistenFn> =>
+    listen<AssistantEvent>("gideon-assistant-event", (event) => handler(event.payload)),
   readSqlFile: (path: string) => invoke<{ name: string; sql: string; path: string }>("read_sql_file", { path }),
   listSqlFiles: (directory: string) => invoke<{ name: string; path: string }[]>("list_sql_files", { directory }),
   writeSqlFile: (directory: string, fileName: string, sql: string) =>
@@ -63,6 +80,15 @@ export const api = {
   listTableColumns: (request: TableColumnsInput) => invoke<string[]>("list_table_columns", { request }),
   listHistory: () => invoke<QueryHistoryEntry[]>("list_history"),
   clearHistory: () => invoke<void>("clear_history"),
+  listAssistantConversations: () => invoke<AssistantConversationSummary[]>("list_assistant_conversations"),
+  getAssistantConversation: (id: string) => invoke<AssistantConversation | null>("get_assistant_conversation", { id }),
+  saveAssistantConversation: (input: { id?: string | null; title: string; messages: AssistantConversation["messages"]; temporary?: boolean }) =>
+    invoke<AssistantConversationSummary>("save_assistant_conversation", { input }),
+  deleteAssistantConversation: (id: string) => invoke<void>("delete_assistant_conversation", { id }),
+  listAssistantSnippets: () => invoke<AssistantSnippet[]>("list_assistant_snippets"),
+  saveAssistantSnippet: (input: { title: string; content: string; conversationId?: string | null }) =>
+    invoke<AssistantSnippet>("save_assistant_snippet", { input }),
+  deleteAssistantSnippet: (id: string) => invoke<void>("delete_assistant_snippet", { id }),
   listFavorites: () => invoke<string[]>("list_favorites"),
   setFavorite: (connectionId: string, favorite: boolean) =>
     invoke<void>("set_favorite", { request: { connectionId, favorite } }),

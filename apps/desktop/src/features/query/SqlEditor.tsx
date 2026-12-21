@@ -12,6 +12,7 @@ export interface SqlEditorHandle {
   run: (command: SqlEditCommand) => void;
   trigger: (action: string) => void;
   textToRun: () => string;
+  selectedText: () => string;
 }
 
 const sharedModels = new Map<string, SqlModel>();
@@ -31,6 +32,7 @@ export function SqlEditor({
   retainedModelIds,
   value,
   onChange,
+  onSelectionChange,
   onRun,
   engine,
   database,
@@ -44,6 +46,7 @@ export function SqlEditor({
   retainedModelIds?: string;
   value: string;
   onChange: (sql: string) => void;
+  onSelectionChange?: (sql: string) => void;
   onRun: () => void;
   engine: Engine;
   database: string | null;
@@ -58,8 +61,10 @@ export function SqlEditor({
   const attachedId = useRef<string | null>(null);
   const context = useMemo(() => ({ engine, database, catalog, scope: catalogScope }), [engine, database, catalog, catalogScope]);
   const onChangeRef = useRef(onChange);
+  const onSelectionChangeRef = useRef(onSelectionChange);
   const onRunRef = useRef(onRun);
   onChangeRef.current = onChange;
+  onSelectionChangeRef.current = onSelectionChange;
   onRunRef.current = onRun;
 
   useImperativeHandle(ref, () => ({
@@ -81,13 +86,12 @@ export function SqlEditor({
       const editor = instance.current;
       const model = editor?.getModel();
       if (!editor || !model) return "";
-      const selections = (editor.getSelections() ?? []).filter((item) => !item.isEmpty());
-      if (selections.length === 0) return model.getValue();
-      return selections
-        .slice()
-        .sort((left, right) => left.startLineNumber - right.startLineNumber || left.startColumn - right.startColumn)
-        .map((item) => model.getValueInRange(item))
-        .join("\n");
+      return selectedText(editor, model) || model.getValue();
+    },
+    selectedText() {
+      const editor = instance.current;
+      const model = editor?.getModel();
+      return editor && model ? selectedText(editor, model) : "";
     },
   }), []);
 
@@ -208,10 +212,15 @@ export function SqlEditor({
     const subscription = editor.onDidChangeModelContent(() => {
       onChangeRef.current(editor.getValue());
     });
+    const selectionSubscription = editor.onDidChangeCursorSelection(() => {
+      const currentModel = editor.getModel();
+      if (currentModel) onSelectionChangeRef.current?.(selectedText(editor, currentModel));
+    });
     return () => {
       cursorWatch?.disconnect();
       instance.current = null;
       subscription.dispose();
+      selectionSubscription.dispose();
       editor.setModel(null);
       attachedId.current = null;
       editor.dispose();
@@ -268,4 +277,14 @@ export function SqlEditor({
   }, [context]);
 
   return <div className="sql-editor" ref={host} />;
+}
+
+function selectedText(editor: SqlCodeEditor, model: SqlModel): string {
+  const selections = (editor.getSelections() ?? []).filter((item) => !item.isEmpty());
+  if (selections.length === 0) return "";
+  return selections
+    .slice()
+    .sort((left, right) => left.startLineNumber - right.startLineNumber || left.startColumn - right.startColumn)
+    .map((item) => model.getValueInRange(item))
+    .join("\n");
 }

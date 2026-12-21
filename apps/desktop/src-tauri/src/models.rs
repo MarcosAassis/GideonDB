@@ -200,6 +200,69 @@ pub struct AppPaths {
     pub log_dir: String,
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AssistantConversationSummary {
+    pub id: String,
+    pub title: String,
+    pub created_at: String,
+    pub updated_at: String,
+    pub message_count: i64,
+    pub temporary: bool,
+    pub expires_at: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AssistantConversation {
+    pub id: String,
+    pub title: String,
+    pub created_at: String,
+    pub updated_at: String,
+    pub message_count: i64,
+    pub temporary: bool,
+    pub expires_at: Option<String>,
+    pub messages: Vec<AssistantMessageRecord>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AssistantMessageRecord {
+    pub id: Option<String>,
+    pub role: String,
+    pub content: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SaveAssistantConversationRequest {
+    #[serde(default)]
+    pub id: Option<String>,
+    pub title: String,
+    pub messages: Vec<AssistantMessageRecord>,
+    #[serde(default)]
+    pub temporary: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AssistantSnippet {
+    pub id: String,
+    pub title: String,
+    pub content: String,
+    pub conversation_id: Option<String>,
+    pub created_at: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SaveAssistantSnippetRequest {
+    pub title: String,
+    pub content: String,
+    #[serde(default)]
+    pub conversation_id: Option<String>,
+}
+
 fn default_page_size() -> u32 {
     200
 }

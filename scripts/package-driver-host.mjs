@@ -8,6 +8,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 const root = fileURLToPath(new URL("../", import.meta.url));
 const output = join(root, "apps/desktop/src-tauri/target/installer");
 const host = "services/driver-host";
+const assistantHost = "services/assistant-host";
 const contracts = "packages/contracts";
 const nodeVersion = "22.23.5";
 const nodeArchives = {
@@ -40,7 +41,7 @@ async function addNode(payload, scratch, archive) {
 
 async function addHost(payload, scratch) {
   // Keep the lockfile's workspace-relative importer paths, but install only the host and contracts.
-  for (const workspace of [host, contracts]) {
+  for (const workspace of [host, assistantHost, contracts]) {
     const destination = join(scratch, workspace);
     await mkdir(destination, { recursive: true });
     await cp(join(root, workspace, "package.json"), join(destination, "package.json"));
@@ -67,6 +68,12 @@ async function addHost(payload, scratch) {
     recursive: true,
     filter: (path) => !/\.test\.[^.]+$/.test(basename(path)),
   });
+  await mkdir(join(payload, "assistant-host"), { recursive: true });
+  await cp(join(root, assistantHost, "dist"), join(payload, "assistant-host", "dist"), {
+    recursive: true,
+    filter: (path) => !/\.test\.[^.]+$/.test(basename(path)),
+  });
+  await cp(join(root, assistantHost, "skills"), join(payload, "assistant-host", "skills"), { recursive: true });
   await writeFile(join(payload, "package.json"), '{ "type": "module" }\n');
 }
 

@@ -1,4 +1,4 @@
-import type { Catalog, Connection, QueryPage, ScriptGroup } from "@gideondb/contracts";
+import type { AssistantContext, Catalog, Connection, QueryPage, ScriptGroup } from "@gideondb/contracts";
 import { Columns2, Database, Download, FoldHorizontal, PanelBottom, Play, Plug, Plus, Save, Square, Star, Unplug, X } from "lucide-react";
 import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { createPortal } from "react-dom";
@@ -224,6 +224,7 @@ export function QueryWorkspace({
   onPendingConsumed,
   onStatus,
   onTabDatabase,
+  onAssistantContext,
   onMenuState,
   onOpenSqlFile,
   onCommandPalette,
@@ -251,6 +252,7 @@ export function QueryWorkspace({
   onPendingConsumed: () => void;
   onStatus: (text: string) => void;
   onTabDatabase: (context: { connectionId: string; database: string } | null) => void;
+  onAssistantContext?: (context: AssistantContext | null) => void;
   onMenuState?: (menu: QueryMenuState | null) => void;
   onOpenSqlFile?: () => void;
   onCommandPalette?: () => void;
@@ -265,6 +267,7 @@ export function QueryWorkspace({
   const [opened] = useState(() => initialTabs(connections, initialConnectionId, persistTabs));
   const [tabs, setTabs] = useState<QueryTab[]>(opened.tabs);
   const [activeId, setActiveId] = useState(opened.activeId);
+  const [selectedSql, setSelectedSql] = useState<Record<string, string>>({});
   const [split, setSplit] = useState<StoredSplit | null>(opened.split);
   const [focusedPane, setFocusedPane] = useState<QueryPane>(opened.split && opened.tabs.find((tab) => tab.id === opened.activeId)?.pane === "secondary" ? "secondary" : "primary");
   const [paneActive, setPaneActive] = useState({
@@ -325,6 +328,32 @@ export function QueryWorkspace({
   useEffect(() => {
     onTabDatabase(tabConnectionId && tabDatabase ? { connectionId: tabConnectionId, database: tabDatabase } : null);
   }, [tabConnectionId, tabDatabase, onTabDatabase]);
+
+  useEffect(() => {
+    if (!onAssistantContext) return;
+    if (!active) {
+      onAssistantContext(null);
+      return;
+    }
+    const page = visiblePage(active.pages);
+    const preview = page?.rows.slice(0, 20).map((row) => row.map((cell) => cell === null ? null : cell.slice(0, 1000))) ?? [];
+    onAssistantContext({
+      connectionId: active.connectionId,
+      connectionName: tabConnection?.name ?? null,
+      engine: active.engine,
+      database: active.database,
+      sql: active.sql || null,
+      selectedSql: selectedSql[active.id] || null,
+      errorMessage: active.error,
+      result: page ? {
+        columns: page.columns.map((column) => column.name),
+        preview,
+        rowCount: page.rowCount ?? (page.done ? page.fetched : null),
+        durationMs: page.durationMs,
+        truncated: page.truncated,
+      } : null,
+    });
+  }, [active, onAssistantContext, selectedSql, tabConnection?.name]);
 
   useEffect(() => {
     setPaneActive((current) => {
@@ -1403,6 +1432,7 @@ export function QueryWorkspace({
             catalog={tabCatalog}
             catalogScope={tabCatalogScope}
             onChange={(sql) => patch(active.id, { sql })}
+            onSelectionChange={(selection) => setSelectedSql((current) => current[active.id] === selection ? current : { ...current, [active.id]: selection })}
             onRun={() => askRun(active)}
           />
         </div>

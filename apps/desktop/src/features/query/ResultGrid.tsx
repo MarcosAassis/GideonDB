@@ -1,6 +1,6 @@
 import type { QueryPage } from "@gideondb/contracts";
 import {
-  ArrowDownAZ, ArrowUpAZ, Braces, ChevronDown, CodeXml, FileSpreadsheet, FileText, SquareArrowOutUpRight, TableProperties,
+  ArrowDownAZ, ArrowUpAZ, Braces, ChevronDown, CodeXml, FileSpreadsheet, FileText, Plus, SquareArrowOutUpRight, TableProperties,
 } from "lucide-react";
 import { useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent } from "react";
@@ -104,10 +104,10 @@ function selectionSummary(rowCount: number, values: (string | null)[]): string {
   return `${rows} · Soma ${format(sum)} · Média ${format(sum / numeric)}`;
 }
 
-function collectDistinct(rows: (string | null)[][], column: number) {
+function collectDistinct(rows: (string | null)[][], column: number, maxRows = FILTER_SOURCE_ROWS) {
   const seen = new Set<string>();
   const values: DistinctValue[] = [];
-  const limit = Math.min(rows.length, FILTER_SOURCE_ROWS);
+  const limit = Math.min(rows.length, maxRows);
   for (let index = 0; index < limit; index += 1) {
     const raw = rows[index][column];
     const key = cellKey(raw);
@@ -120,7 +120,7 @@ function collectDistinct(rows: (string | null)[][], column: number) {
     if (right.key === NULL_KEY) return -1;
     return collator.compare(left.label, right.label);
   });
-  return { values, truncated: rows.length > FILTER_SOURCE_ROWS };
+  return { values, truncated: rows.length > limit };
 }
 
 export function ResultGrid(props: GridProps) {
@@ -475,6 +475,23 @@ function ResultGridView({ page, onExport, maximized = false, onToggleMaximize }:
     setContext({ column, trigger, x: bounds.left, y: bounds.bottom });
   }
 
+  function loadAllFilterValues() {
+    setDraft((current) => {
+      if (!current) return current;
+      const { values } = collectDistinct(page.rows, current.column, page.rows.length);
+      const activeFilter = columnFilters.get(current.column);
+      const selected = new Set(current.selected);
+      const known = new Set(current.values.map(({ key }) => key));
+      const term = current.search.trim().toLowerCase();
+      for (const { key, label } of values) {
+        if (known.has(key)) continue;
+        if (term && !label.toLowerCase().includes(term)) continue;
+        if (!columnFilters.has(current.column) || activeFilter?.has(key)) selected.add(key);
+      }
+      return { ...current, values, selected, truncated: false };
+    });
+  }
+
   function toggleDraftValue(key: string) {
     setDraft((current) => {
       if (!current) return current;
@@ -638,6 +655,10 @@ function ResultGridView({ page, onExport, maximized = false, onToggleMaximize }:
 
   const visibleSelectedCount = draft
     ? visibleDraftValues.reduce((count, item) => count + (draft.selected.has(item.key) ? 1 : 0), 0)
+    : 0;
+  const activeDraftFilter = draft ? columnFilters.get(draft.column) : undefined;
+  const additionalFilterValueCount = activeDraftFilter && draft
+    ? [...draft.selected].filter((key) => !activeDraftFilter.has(key)).length
     : 0;
   const allVisibleSelected = visibleDraftValues.length > 0 && visibleSelectedCount === visibleDraftValues.length;
   const someVisibleSelected = visibleSelectedCount > 0 && !allVisibleSelected;
@@ -879,6 +900,22 @@ function ResultGridView({ page, onExport, maximized = false, onToggleMaximize }:
                 <span>Classificação decrescente</span>
               </button>
             </div>
+            {columnFilters.has(draft.column) ? (
+              <div className="result-column-filter-filter" role="group" aria-label="Ações do filtro">
+                <button
+                  type="button"
+                  data-filter-action="add"
+                  disabled={additionalFilterValueCount === 0}
+                  title={additionalFilterValueCount
+                    ? `Adicionar ${additionalFilterValueCount} valor(es) à seleção atual`
+                    : "Nenhum valor novo para adicionar"}
+                  onClick={addToColumnFilter}
+                >
+                  <Plus size={14} aria-hidden="true" />
+                  <span>{additionalFilterValueCount ? `Adicionar (${additionalFilterValueCount})` : "Adicionar"}</span>
+                </button>
+              </div>
+            ) : null}
             <div className="result-column-filter-search">
               <input
                 ref={filterSearch}
@@ -903,7 +940,10 @@ function ResultGridView({ page, onExport, maximized = false, onToggleMaximize }:
             </div>
             {draft.truncated ? (
               <p className="result-column-filter-note" role="note">
-                Valores distintos das primeiras {FILTER_SOURCE_ROWS.toLocaleString("pt-BR")} linhas carregadas.
+                <span>Mostrando valores distintos das primeiras {FILTER_SOURCE_ROWS.toLocaleString("pt-BR")} linhas carregadas.</span>
+                <button type="button" data-filter-action="load-all" onClick={loadAllFilterValues}>
+                  Carregar todos
+                </button>
               </p>
             ) : null}
             <div className="result-column-filter-values" role="group" aria-label="Valores da coluna">
@@ -932,25 +972,14 @@ function ResultGridView({ page, onExport, maximized = false, onToggleMaximize }:
               {!visibleDraftValues.length ? <p role="status">Nenhum valor encontrado.</p> : null}
             </div>
             <div className="result-column-filter-actions">
-              {columnFilters.has(draft.column) ? (
-                <button
-                  type="button"
-                  data-filter-action="add"
-                  disabled={draft.selected.size === 0}
-                  title="Adicionar os valores marcados à seleção atual"
-                  onClick={addToColumnFilter}
-                >
-                  Adicionar
-                </button>
-              ) : null}
               <button
                 type="button"
                 className="primary"
                 data-filter-action="replace"
-                title={columnFilters.has(draft.column) ? "Substituir o filtro desta coluna" : undefined}
+                title="Filtrar só pelos valores marcados"
                 onClick={applyColumnFilter}
               >
-                {columnFilters.has(draft.column) ? "Filtrar novamente" : "OK"}
+                Aplicar filtro
               </button>
               <button type="button" onClick={clearColumnFilter}>Limpar</button>
               <button type="button" onClick={() => closeContext(true)}>Cancelar</button>

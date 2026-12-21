@@ -198,7 +198,7 @@ impl DriverHost {
         // O atualizador chama process::exit e pula o Drop que mataria este filho.
         // O job encerra o host quando o processo do GideonDB some, soltando os .node.
         #[cfg(windows)]
-        bind_driver_host_to_job(&child);
+        bind_process_to_job(&child);
         let (Some(stdin), Some(stdout), Some(stderr)) =
             (child.stdin.take(), child.stdout.take(), child.stderr.take())
         else {
@@ -307,7 +307,7 @@ fn host_closed() -> AppError {
     AppError::message("O host de drivers encerrou. Conecte-se novamente.")
 }
 
-fn windows_verbatim_path(path: &std::path::Path) -> bool {
+pub(crate) fn windows_verbatim_path(path: &std::path::Path) -> bool {
     #[cfg(windows)]
     {
         use std::path::{Component, Prefix};
@@ -396,7 +396,7 @@ fn spawn_stderr(stderr: std::process::ChildStderr) -> std::io::Result<()> {
 /// Vincula o host a um job que morre junto com o GideonDB.
 /// `std::process::exit`, usado pelo atualizador, não executa `Drop`.
 #[cfg(all(windows, target_pointer_width = "64"))]
-fn bind_driver_host_to_job(child: &Child) {
+pub(crate) fn bind_process_to_job(child: &Child) {
     use std::os::windows::io::AsRawHandle;
     use std::sync::OnceLock;
 
@@ -412,7 +412,7 @@ fn bind_driver_host_to_job(child: &Child) {
 }
 
 #[cfg(all(windows, not(target_pointer_width = "64")))]
-fn bind_driver_host_to_job(_child: &Child) {}
+pub(crate) fn bind_process_to_job(_child: &Child) {}
 
 #[cfg(all(windows, target_pointer_width = "64"))]
 fn create_kill_on_close_job() -> Option<isize> {

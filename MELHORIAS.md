@@ -1,6 +1,6 @@
 # Melhorias do GideonDB
 
-Checklist atualizado em dezembro de 2026 para a versão 1.0.17. Caixas marcadas indicam código implementado ou comportamento já existente e confirmado. A validação com uma instância descartável de SQL Server está separada da implementação do teste.
+Checklist atualizado em dezembro de 2026 para a versão 1.0.18. Caixas marcadas indicam código implementado ou comportamento já existente e confirmado. A validação com uma instância descartável de SQL Server está separada da implementação do teste.
 
 ## 1. Resultado e sessões
 - [x] Entregar a primeira página do SQL Server antes de receber o resultado completo. O driver executa o SQL diretamente, pausa a leitura no fim de cada página e retoma quando o cliente pede a seguinte. Não há limite total de 1000 linhas.
@@ -135,7 +135,14 @@ A confirmação ajuda a evitar cliques acidentais; não é controle de permissõ
 ## 24. Versão 1.0.17
 - [x] No filtro da coluna, se ela já está filtrada, dá para adicionar os valores marcados à seleção ou filtrar de novo.
 
-## 25. Consulta entre conexões
+## 25. Versão 1.0.18
+- [x] Integrar a GideonAssistent ao GideonDB com consultas de leitura, análise de falhas, otimização e licença local provisória.
+- [x] Exibir conversas temporárias no histórico por 24 horas e permitir promovê-las para permanentes, além de salvar trechos importantes.
+
+## Nesta cópia, ainda sem versão publicada
+- [x] Adicionar fica ao lado da classificação. Aplicar filtro filtra só pelos valores marcados e permite carregar todos os valores distintos quando a grade passa de 50.000 linhas.
+
+## 26. Consulta entre conexões
 - [ ] Fazer join somente leitura entre conexões já abertas, por exemplo SQL Server com Oracle. Cada trecho roda no próprio motor e o GideonDB junta as linhas em memória, por igualdade de chave. Filtros ficam dentro de cada trecho. Sem transação única, sem índice cruzado e sem gravar de um banco no outro.
 
 ## 26. Extensão para o Cursor e o VS Code

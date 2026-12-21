@@ -1,9 +1,11 @@
 mod commands;
+mod assistant_host;
 mod connection_service;
 mod db;
 mod driver_host;
 mod error;
 mod logging;
+mod license;
 mod mcp_config;
 mod models;
 mod secrets;
@@ -18,6 +20,8 @@ pub struct AppState {
     pub db: Arc<Mutex<db::Database>>,
     pub secrets: Arc<dyn SecretStore>,
     pub host: Arc<driver_host::DriverHost>,
+    pub assistant: Arc<assistant_host::AssistantHost>,
+    pub assistant_license: Arc<license::AssistantLicense>,
 }
 
 pub fn run() {
@@ -40,11 +44,15 @@ pub fn run() {
             } else {
                 None
             };
-            let host = driver_host::DriverHost::new(bundle_dir);
+            let host = driver_host::DriverHost::new(bundle_dir.clone());
+            let assistant = assistant_host::AssistantHost::new(bundle_dir, data_dir.clone());
+            let assistant_license = license::AssistantLicense::new(data_dir);
             app.manage(AppState {
                 db: Arc::new(Mutex::new(database)),
                 secrets: Arc::new(secrets::KeyringStore),
                 host: Arc::new(host),
+                assistant: Arc::new(assistant),
+                assistant_license: Arc::new(assistant_license),
             });
             Ok(())
         })
@@ -73,6 +81,13 @@ pub fn run() {
             commands::list_table_columns,
             commands::list_history,
             commands::clear_history,
+            commands::list_assistant_conversations,
+            commands::get_assistant_conversation,
+            commands::save_assistant_conversation,
+            commands::delete_assistant_conversation,
+            commands::list_assistant_snippets,
+            commands::save_assistant_snippet,
+            commands::delete_assistant_snippet,
             commands::list_favorites,
             commands::set_favorite,
             commands::list_scripts,
@@ -92,6 +107,11 @@ pub fn run() {
             commands::install_mcp,
             commands::mcp_clients,
             commands::remove_mcp,
+            commands::assistant_run,
+            commands::assistant_cancel,
+            commands::assistant_status,
+            commands::assistant_auth_status,
+            commands::assistant_license_status,
         ])
         .run(tauri::generate_context!())
         .expect("falha ao iniciar o GideonDB");

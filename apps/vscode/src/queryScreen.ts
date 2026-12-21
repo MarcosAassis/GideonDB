@@ -307,6 +307,8 @@ function pageHtml(nonce: string): string {
     td[data-active] { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
     .spacer td { padding: 0; border: 0; }
     .filter { position: fixed; z-index: 7; display: flex; flex-direction: column; gap: 6px; width: 280px; max-height: 420px; padding: 8px; background: var(--vscode-editorWidget-background); color: var(--vscode-foreground); border: 1px solid var(--vscode-widget-border); box-shadow: 0 4px 16px rgba(0, 0, 0, .35); }
+    .filter .sort, .filter .filter-actions { display: flex; flex-direction: column; gap: 2px; }
+    .filter .filter-actions { padding-top: 4px; border-top: 1px solid var(--vscode-widget-border); }
     .filter button { display: flex; width: 100%; height: auto; justify-content: flex-start; padding: 4px 8px; }
     .filter input[type="search"] { width: 100%; height: 26px; box-sizing: border-box; color: var(--vscode-input-foreground); background: var(--vscode-input-background); border: 1px solid var(--vscode-input-border, transparent); }
     .filter .values { overflow: auto; display: flex; flex-direction: column; gap: 2px; max-height: 220px; }
@@ -315,6 +317,8 @@ function pageHtml(nonce: string): string {
     .filter .actions { display: flex; gap: 6px; }
     .filter .actions button { flex: 1; justify-content: center; }
     .filter .primary { color: var(--vscode-button-foreground); background: var(--vscode-button-background); }
+    .filter p { margin: 0; color: var(--vscode-descriptionForeground); }
+    .filter p button { display: inline; width: auto; padding: 0; color: var(--vscode-textLink-foreground); text-decoration: underline; }
     .null { opacity: 0.55; }
     .hidden { display: none; }
     #mirror { position: fixed; top: 0; left: 0; visibility: hidden; white-space: pre-wrap; word-wrap: break-word; overflow: hidden; }

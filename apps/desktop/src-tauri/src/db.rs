@@ -5,7 +5,10 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
 
 use crate::error::AppError;
-use crate::models::{AppSettings, Engine, HistoryEntry, ScriptEntry, ScriptGroup, ThemePreference, UpdateSettingsRequest};
+use crate::models::{
+    AppSettings, AssistantConversation, AssistantConversationSummary, AssistantMessageRecord, AssistantSnippet,
+    Engine, HistoryEntry, ScriptEntry, ScriptGroup, ThemePreference, UpdateSettingsRequest,
+};
 
 const THEME: &str = "theme";
 const CONNECT_TIMEOUT: &str = "connect_timeout_secs";
@@ -209,6 +212,57 @@ impl Database {
             )?;
             tx.commit()?;
         }
+        if version < 8 {
+            let tx = self.conn.transaction()?;
+            tx.execute_batch(
+                "
+                CREATE TABLE IF NOT EXISTS assistant_conversations (
+                    id TEXT PRIMARY KEY,
+                    title TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS assistant_conversations_updated ON assistant_conversations (updated_at DESC);
+                CREATE TABLE IF NOT EXISTS assistant_messages (
+                    id TEXT PRIMARY KEY,
+                    conversation_id TEXT NOT NULL REFERENCES assistant_conversations(id) ON DELETE CASCADE,
+                    position INTEGER NOT NULL,
+                    role TEXT NOT NULL CHECK (role IN ('user', 'assistant', 'tool')),
+                    content TEXT NOT NULL,
+                    UNIQUE (conversation_id, position)
+                );
+                CREATE INDEX IF NOT EXISTS assistant_messages_conversation ON assistant_messages (conversation_id, position);
+                CREATE TABLE IF NOT EXISTS assistant_snippets (
+                    id TEXT PRIMARY KEY,
+                    title TEXT NOT NULL,
+                    content TEXT NOT NULL,
+                    conversation_id TEXT REFERENCES assistant_conversations(id) ON DELETE SET NULL,
+                    created_at TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS assistant_snippets_created ON assistant_snippets (created_at DESC);
+                INSERT INTO schema_migrations (version) VALUES (8);
+                ",
+            )?;
+            tx.commit()?;
+        }
+        if version < 9 {
+            let tx = self.conn.transaction()?;
+            tx.execute_batch(
+                "
+                ALTER TABLE assistant_conversations ADD COLUMN is_temporary INTEGER NOT NULL DEFAULT 0;
+                ALTER TABLE assistant_conversations ADD COLUMN expires_at TEXT;
+                CREATE INDEX IF NOT EXISTS assistant_conversations_expiration ON assistant_conversations (expires_at);
+                INSERT INTO schema_migrations (version) VALUES (9);
+                ",
+            )?;
+            tx.commit()?;
+        }
+        let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+        self.conn.execute(
+            "DELETE FROM assistant_conversations
+             WHERE is_temporary = 1 AND expires_at IS NOT NULL AND expires_at <= ?1",
+            [now],
+        )?;
         Ok(())
     }
 
@@ -612,6 +666,200 @@ impl Database {
         Ok(())
     }
 
+    pub fn list_assistant_conversations(&self, limit: i64) -> Result<Vec<AssistantConversationSummary>, AppError> {
+        self.purge_expired_assistant_conversations()?;
+        let cap = limit.clamp(1, 200);
+        let mut statement = self.conn.prepare(
+            "SELECT c.id, c.title, c.created_at, c.updated_at, c.is_temporary, c.expires_at, COUNT(m.id)
+             FROM assistant_conversations c
+             LEFT JOIN assistant_messages m ON m.conversation_id = c.id
+             GROUP BY c.id, c.title, c.created_at, c.updated_at, c.is_temporary, c.expires_at
+             ORDER BY c.updated_at DESC, c.rowid DESC
+             LIMIT ?1",
+        )?;
+        let rows = statement.query_map([cap], |row| {
+            Ok(AssistantConversationSummary {
+                id: row.get(0)?,
+                title: row.get(1)?,
+                created_at: row.get(2)?,
+                updated_at: row.get(3)?,
+                temporary: row.get::<_, i64>(4)? != 0,
+                expires_at: row.get(5)?,
+                message_count: row.get(6)?,
+            })
+        })?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(AppError::from)
+    }
+
+    pub fn get_assistant_conversation(&self, id: &str) -> Result<Option<AssistantConversation>, AppError> {
+        self.purge_expired_assistant_conversations()?;
+        let Some(summary) = self
+            .conn
+            .query_row(
+                "SELECT c.id, c.title, c.created_at, c.updated_at, c.is_temporary, c.expires_at, COUNT(m.id)
+                 FROM assistant_conversations c
+                 LEFT JOIN assistant_messages m ON m.conversation_id = c.id
+                 WHERE c.id = ?1
+                 GROUP BY c.id, c.title, c.created_at, c.updated_at, c.is_temporary, c.expires_at",
+                [id],
+                |row| {
+                    Ok(AssistantConversationSummary {
+                        id: row.get(0)?,
+                        title: row.get(1)?,
+                        created_at: row.get(2)?,
+                        updated_at: row.get(3)?,
+                        temporary: row.get::<_, i64>(4)? != 0,
+                        expires_at: row.get(5)?,
+                        message_count: row.get(6)?,
+                    })
+                },
+            )
+            .optional()?
+        else {
+            return Ok(None);
+        };
+        let mut statement = self.conn.prepare(
+            "SELECT id, role, content
+             FROM assistant_messages
+             WHERE conversation_id = ?1
+             ORDER BY position, rowid",
+        )?;
+        let rows = statement.query_map([id], |row| {
+            Ok(AssistantMessageRecord {
+                id: row.get(0)?,
+                role: row.get(1)?,
+                content: row.get(2)?,
+            })
+        })?;
+        let messages = rows.collect::<Result<Vec<_>, _>>().map_err(AppError::from)?;
+        Ok(Some(AssistantConversation {
+            id: summary.id,
+            title: summary.title,
+            created_at: summary.created_at,
+            updated_at: summary.updated_at,
+            message_count: summary.message_count,
+            temporary: summary.temporary,
+            expires_at: summary.expires_at,
+            messages,
+        }))
+    }
+
+    pub fn save_assistant_conversation(
+        &self,
+        id: &str,
+        title: &str,
+        messages: &[AssistantMessageRecord],
+        temporary: bool,
+    ) -> Result<AssistantConversationSummary, AppError> {
+        let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+        let expires_at = temporary.then(|| {
+            (chrono::Utc::now() + chrono::Duration::hours(24))
+                .to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+        });
+        let tx = self.conn.unchecked_transaction()?;
+        let created_at: Option<String> = tx
+            .query_row("SELECT created_at FROM assistant_conversations WHERE id = ?1", [id], |row| row.get(0))
+            .optional()?;
+        tx.execute(
+            "INSERT INTO assistant_conversations (id, title, created_at, updated_at, is_temporary, expires_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+             ON CONFLICT(id) DO UPDATE SET
+                 title = excluded.title,
+                 updated_at = excluded.updated_at,
+                 is_temporary = excluded.is_temporary,
+                 expires_at = excluded.expires_at",
+            params![id, title, created_at.as_deref().unwrap_or(&now), now, temporary as i64, expires_at],
+        )?;
+        tx.execute("DELETE FROM assistant_messages WHERE conversation_id = ?1", [id])?;
+        for (position, message) in messages.iter().enumerate() {
+            let message_id = message
+                .id
+                .as_deref()
+                .filter(|value| !value.trim().is_empty())
+                .map(ToOwned::to_owned)
+                .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+            tx.execute(
+                "INSERT INTO assistant_messages (id, conversation_id, position, role, content)
+                 VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![message_id, id, position as i64, message.role, message.content],
+            )?;
+        }
+        tx.commit()?;
+        self.get_assistant_conversation(id)
+            .and_then(|conversation| conversation.map(|item| AssistantConversationSummary {
+                id: item.id,
+                title: item.title,
+                created_at: item.created_at,
+                updated_at: item.updated_at,
+                message_count: item.message_count,
+                temporary: item.temporary,
+                expires_at: item.expires_at,
+            }).ok_or_else(|| AppError::message("A conversa da assistente não foi encontrada após salvar.")))
+    }
+
+    fn purge_expired_assistant_conversations(&self) -> Result<(), AppError> {
+        let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+        self.conn.execute(
+            "DELETE FROM assistant_conversations
+             WHERE is_temporary = 1 AND expires_at IS NOT NULL AND expires_at <= ?1",
+            [now],
+        )?;
+        Ok(())
+    }
+
+    pub fn delete_assistant_conversation(&self, id: &str) -> Result<(), AppError> {
+        self.conn.execute("DELETE FROM assistant_conversations WHERE id = ?1", [id])?;
+        Ok(())
+    }
+
+    pub fn list_assistant_snippets(&self, limit: i64) -> Result<Vec<AssistantSnippet>, AppError> {
+        self.purge_expired_assistant_conversations()?;
+        let cap = limit.clamp(1, 200);
+        let mut statement = self.conn.prepare(
+            "SELECT id, title, content, conversation_id, created_at
+             FROM assistant_snippets
+             ORDER BY created_at DESC, rowid DESC
+             LIMIT ?1",
+        )?;
+        let rows = statement.query_map([cap], |row| {
+            Ok(AssistantSnippet {
+                id: row.get(0)?,
+                title: row.get(1)?,
+                content: row.get(2)?,
+                conversation_id: row.get(3)?,
+                created_at: row.get(4)?,
+            })
+        })?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(AppError::from)
+    }
+
+    pub fn save_assistant_snippet(
+        &self,
+        id: &str,
+        title: &str,
+        content: &str,
+        conversation_id: Option<&str>,
+    ) -> Result<AssistantSnippet, AppError> {
+        let created_at = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+        self.conn.execute(
+            "INSERT INTO assistant_snippets (id, title, content, conversation_id, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![id, title, content, conversation_id, created_at],
+        )?;
+        Ok(AssistantSnippet {
+            id: id.to_string(),
+            title: title.to_string(),
+            content: content.to_string(),
+            conversation_id: conversation_id.map(ToOwned::to_owned),
+            created_at,
+        })
+    }
+
+    pub fn delete_assistant_snippet(&self, id: &str) -> Result<(), AppError> {
+        self.conn.execute("DELETE FROM assistant_snippets WHERE id = ?1", [id])?;
+        Ok(())
+    }
+
     pub fn list_favorites(&self) -> Result<Vec<String>, AppError> {
         let mut statement = self.conn.prepare(
             "SELECT connection_id FROM favorites ORDER BY created_at, connection_id",
@@ -811,7 +1059,7 @@ impl Database {
 
 #[cfg(test)]
 mod tests {
-    use super::{Connection, Database, Engine, NewHistory, ScriptEntry};
+    use super::{AssistantMessageRecord, Connection, Database, Engine, NewHistory, ScriptEntry};
 
     #[test]
     fn migra_v4_sem_perder_historico_ou_script_favorito() {
@@ -883,6 +1131,20 @@ mod tests {
                 connection_id TEXT PRIMARY KEY REFERENCES connections(id) ON DELETE CASCADE,
                 created_at TEXT NOT NULL
             );
+            CREATE TABLE query_history (
+                id TEXT PRIMARY KEY, connection_id TEXT, connection_name TEXT NOT NULL,
+                engine TEXT NOT NULL, sql TEXT NOT NULL,
+                status TEXT NOT NULL CHECK (status IN ('ok', 'error', 'cancelled')),
+                row_count INTEGER, duration_ms INTEGER, error_message TEXT,
+                created_at TEXT NOT NULL, database_name TEXT
+            );
+            CREATE INDEX query_history_created ON query_history (created_at DESC);
+            CREATE TABLE scripts (
+                id TEXT PRIMARY KEY, name TEXT NOT NULL, engine TEXT NOT NULL, connection_id TEXT,
+                sql TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+                favorite INTEGER NOT NULL DEFAULT 0, database_name TEXT
+            );
+            CREATE INDEX scripts_updated ON scripts (updated_at DESC);
             INSERT INTO connection_groups VALUES ('g1', 'Equipe', 0, 'old', 'old');
             INSERT INTO connections (
                 id, group_id, name, engine, host, port, username, connect_timeout_secs,
@@ -904,6 +1166,59 @@ mod tests {
 
         assert!(database.delete_connection("c1").unwrap());
         assert!(database.list_favorites().unwrap().is_empty());
+    }
+
+    #[test]
+    fn salva_carrega_e_exclui_conversa_e_trecho_da_assistente() {
+        let dir = tempfile::tempdir().unwrap();
+        let database = Database::open(&dir.path().join("assistant.sqlite")).unwrap();
+        let summary = database
+            .save_assistant_conversation(
+                "conversation-01",
+                "Diagnóstico de pedidos",
+                &[
+                    AssistantMessageRecord { id: None, role: "user".to_string(), content: "Por que falhou?".to_string() },
+                    AssistantMessageRecord { id: None, role: "assistant".to_string(), content: "A coluna não existe.".to_string() },
+                ],
+                false,
+            )
+            .unwrap();
+        assert_eq!(summary.message_count, 2);
+        let loaded = database.get_assistant_conversation("conversation-01").unwrap().unwrap();
+        assert_eq!(loaded.title, "Diagnóstico de pedidos");
+        assert_eq!(loaded.messages[1].content, "A coluna não existe.");
+
+        let snippet = database
+            .save_assistant_snippet("snippet-01", "Causa", "A coluna não existe.", Some("conversation-01"))
+            .unwrap();
+        assert_eq!(database.list_assistant_snippets(20).unwrap()[0].id, snippet.id);
+        database.delete_assistant_conversation("conversation-01").unwrap();
+        assert!(database.get_assistant_conversation("conversation-01").unwrap().is_none());
+        let remaining_snippet = database.list_assistant_snippets(20).unwrap();
+        assert_eq!(remaining_snippet.len(), 1);
+        assert_eq!(remaining_snippet[0].conversation_id, None);
+    }
+
+    #[test]
+    fn remove_conversas_temporarias_expiradas_e_preserva_as_salvas() {
+        let dir = tempfile::tempdir().unwrap();
+        let database = Database::open(&dir.path().join("assistant-expiration.sqlite")).unwrap();
+        let messages = [AssistantMessageRecord {
+            id: None,
+            role: "user".to_string(),
+            content: "Temporaria".to_string(),
+        }];
+        database.save_assistant_conversation("temporary", "Temporaria", &messages, true).unwrap();
+        database.save_assistant_conversation("saved", "Salva", &messages, false).unwrap();
+        database.conn.execute(
+            "UPDATE assistant_conversations SET expires_at = '2000-01-01T00:00:00.000Z' WHERE id = 'temporary'",
+            [],
+        ).unwrap();
+
+        let conversations = database.list_assistant_conversations(20).unwrap();
+        assert_eq!(conversations.len(), 1);
+        assert_eq!(conversations[0].id, "saved");
+        assert!(!conversations[0].temporary);
     }
 
     #[test]

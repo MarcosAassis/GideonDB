@@ -31,13 +31,14 @@ const fixture = `
   rows[0] = ["  a primeira\\nlinha  ", null];
   rows[1] = ["", "NULL"];
   for (const i of [41, 912, 1111]) rows[i][1] = "ALVO " + i;
+  const largeRows = Array.from({ length: 50001 }, (_, i) => ["linha " + i, i === 50000 ? "DEPOIS" : "comum"]);
   const columns = Array.from({ length: 2 }, () => ({ name: "repetido", dataType: "text" }));
   const root = createRoot(document.querySelector("#fixture"), {
     onUncaughtError: (error) => { window.fixtureError = error.stack ?? String(error); },
   });
   window.savedResults = [];
   window.mount = (queryId = "A", size = 1000, offset = 0) => {
-    const data = (queryId === "A" ? rows : [["novo resultado", "outro valor"]]).slice(0, size);
+    const data = (queryId === "A" ? rows : queryId === "L" ? largeRows : [["novo resultado", "outro valor"]]).slice(0, size);
     flushSync(() => root.render(h(ResultGrid, {
       page: { queryId, offset, columns, rows: data },
       onExport: (kind, result) => window.savedResults.push({ kind, rows: result.rows }),
@@ -87,6 +88,7 @@ const fixture = `
   };
   window.filterApply = () => filterPanel().querySelector('[data-filter-action="replace"]').click();
   window.filterAdd = () => filterPanel().querySelector('[data-filter-action="add"]').click();
+  window.filterLoadAll = () => filterPanel().querySelector('[data-filter-action="load-all"]').click();
   window.filterClear = () => [...filterPanel().querySelectorAll('button')].find((button) => button.textContent === "Limpar").click();
   window.filterSort = (label) => [...filterPanel().querySelectorAll('.result-column-filter-sort button')].find((button) => button.textContent.includes(label)).click();
   window.mount();
@@ -276,10 +278,13 @@ test("cópia acessível e filtro na grade virtualizada, sem backend", {
     await evaluate("filterSelectVisible(false); filterToggleLabel('NULL'); filterApply()");
     assert.deepEqual(await evaluate("rowNumbers()"), [2]);
     await evaluate("openColumnFilter(1)");
+    assert.equal(await evaluate("filterPanel().querySelector('[data-filter-action=add]').disabled"), true);
     await evaluate("filterSearch('alvo')");
     assert.equal(await evaluate("filterPanel().querySelector('[aria-live=polite]').textContent"), "2 selecionado(s)");
-    assert.equal(await evaluate("filterPanel().querySelector('[data-filter-action=add]').textContent"), "Adicionar");
-    assert.equal(await evaluate("filterPanel().querySelector('[data-filter-action=replace]').textContent"), "Filtrar novamente");
+    assert.equal(await evaluate("filterPanel().querySelector('[data-filter-action=add]').textContent"), "Adicionar (2)");
+    assert.equal(await evaluate("filterPanel().querySelector('[data-filter-action=add]').disabled"), false);
+    assert.equal(await evaluate("filterPanel().querySelector('[data-filter-action=replace]').textContent"), "Aplicar filtro");
+    assert.equal(await evaluate("filterPanel().querySelector('.result-column-filter-filter [data-filter-action=add]') !== null"), true);
     await evaluate("filterAdd()");
     assert.deepEqual(await evaluate("rowNumbers()"), [2, 42, 913]);
     await evaluate("openColumnFilter(1)");
@@ -306,6 +311,14 @@ test("cópia acessível e filtro na grade virtualizada, sem backend", {
     assert.ok((await evaluate("rowNumbers().length")) < 40);
     assert.equal(await evaluate("rowNumbers().at(-1)"), 1200);
     assert.ok((await evaluate("document.querySelector('.result-scroll').scrollTop")) > 1000);
+    await evaluate("mount('L', 50001); openColumnFilter(1)");
+    assert.equal(await evaluate("!!filterPanel().querySelector('[data-filter-action=load-all]')"), true);
+    await evaluate("filterSearch('depois')");
+    await delay(0);
+    await evaluate("filterLoadAll()");
+    await delay(0);
+    await evaluate("filterApply()");
+    assert.deepEqual(await evaluate("rowNumbers()"), [50001]);
     await key("F10", 121, 8);
     await evaluate("mount('B', 1, 25)");
     assert.deepEqual(await evaluate("rowNumbers()"), [26]);

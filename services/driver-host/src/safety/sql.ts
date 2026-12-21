@@ -170,6 +170,21 @@ export function readOnlyStatement(sql: string, dialect?: "mysql"): string {
   return statement;
 }
 
+const EXPLAIN_SUBJECTS = new Set(["select", "with", "show", "describe", "desc", "table", "values"]);
+
+/** Plano seguro da assistente: aceita somente EXPLAIN simples de uma operação de leitura. */
+export function explainReadOnlyStatement(sql: string, dialect?: "mysql"): string {
+  const statement = readOnlyStatement(sql, dialect);
+  const words = sqlWords(statement, dialect === "mysql");
+  if (words.includes("analyze")) {
+    throw new DriverError("INVALID_CONFIG", "EXPLAIN ANALYZE não é aceito automaticamente pela assistente.");
+  }
+  if (words[0] !== "explain" || !EXPLAIN_SUBJECTS.has(words[1] ?? "")) {
+    throw new DriverError("INVALID_CONFIG", "O plano da assistente só aceita EXPLAIN de uma consulta de leitura.");
+  }
+  return statement;
+}
+
 export function leadingKeyword(statement: string, dialect?: "mysql"): string {
   let index = skipIdle(statement, 0, dialect === "mysql");
   let word = "";

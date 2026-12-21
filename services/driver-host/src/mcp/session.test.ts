@@ -188,3 +188,55 @@ test("junta todas as páginas até o fim do resultado", async () => {
     };
   }
 });
+
+test("gera plano somente leitura para PostgreSQL e MySQL", async () => {
+  for (const engine of ["postgres", "mysql"] as const) {
+    const calls: Array<{ method: string; params: unknown }> = [];
+    const saved = row({ engine });
+    const catalog = new AgentCatalog(
+      { grantedConnections: () => [saved], requireGranted: () => saved },
+      { read: () => "segredo" },
+      {
+        async call(method, params) {
+          calls.push({ method, params });
+          if (method === "connect") return { serverVersion: "teste", latencyMs: 1 };
+          if (method === "executeQuery") {
+            return {
+              queryId: "q",
+              columns: [{ name: "QUERY PLAN", dataType: "text" }],
+              rows: [["Index Scan"]],
+              rowCount: 1,
+              fetched: 1,
+              pageSize: 1000,
+              offset: 0,
+              truncated: false,
+              done: true,
+              durationMs: 4,
+              command: "EXPLAIN",
+            };
+          }
+          throw new Error(`método proibido: ${method}`);
+        },
+      },
+    );
+    const text = await catalog.explain("c1", "EXPLAIN SELECT 1");
+    assert.match(text, /Index Scan/);
+    const request = calls[1]?.params as { sql: string };
+    assert.equal(request.sql, "EXPLAIN SELECT 1");
+  }
+});
+
+test("não habilita plano automático para Oracle e SQL Server", async () => {
+  for (const engine of ["oracle", "sqlserver"] as const) {
+    const saved = row({ engine });
+    const catalog = new AgentCatalog(
+      { grantedConnections: () => [saved], requireGranted: () => saved },
+      { read: () => "segredo" },
+      { async call() { throw new Error("não deveria abrir sessão"); } },
+    );
+    await assert.rejects(
+      () => catalog.explain("c1", "EXPLAIN SELECT 1"),
+      /somente para PostgreSQL e MySQL/,
+    );
+  }
+});
