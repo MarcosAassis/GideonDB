@@ -31,7 +31,8 @@ export function WhatsNew({
       >
         <h2>Novidades da versão {version}</h2>
         <ul className="news-list">
-          <li>No filtro da coluna, se ela já está filtrada, dá para adicionar os valores marcados à seleção ou filtrar de novo.</li>
+          <li>As atualizações automáticas voltam a funcionar para quem usa a versão 1.0.18 ou anterior.</li>
+          <li>A Gideon pode usar o ChatGPT ou o Claude. Os serviços conectados e os modelos de cada conta aparecem sozinhos no painel.</li>
         </ul>
         <label className="check-row">
           <input type="checkbox" checked={dismiss} onChange={(event) => setDismiss(event.target.checked)} />

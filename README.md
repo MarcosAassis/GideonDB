@@ -1,6 +1,6 @@
 # GideonDB
 
-Cliente SQL desktop para Windows, versão 1.0.19, com suporte a **PostgreSQL, Oracle Database, Microsoft SQL Server e MySQL**. Gerencie conexões, explore o catálogo e execute consultas no mesmo editor, com histórico e scripts salvos localmente.
+Cliente SQL desktop para Windows, versão 1.0.20, com suporte a **PostgreSQL, Oracle Database, Microsoft SQL Server e MySQL**. Gerencie conexões, explore o catálogo e execute consultas no mesmo editor, com histórico e scripts salvos localmente.
 
 ## Funcionalidades
 
@@ -37,6 +37,8 @@ A instalação não inclui perfis, senhas, histórico nem dados dos bancos. No m
 No SQL Server, o modo **Conta do Windows** usa NTLM com a conta informada (`DOMINIO\usuario`, `dominio/usuario` ou `usuario@dominio`). Ele não usa automaticamente a conta da sessão do Windows. No Oracle, o aplicativo começa no modo Thin e pode recorrer ao Instant Client se o servidor exigir criptografia nativa. Nesse caso, indique a pasta da `oci.dll` em `GIDEON_ORACLE_CLIENT` ou instale-a em `%USERPROFILE%\.gideondb\instantclient`.
 
 No MySQL, a porta padrão é `3306`, o database inicial é opcional e o SSL valida o certificado por padrão. O explorador mostra os bancos acessíveis como schemas. O editor apresenta até 10.000 linhas do primeiro conjunto de resultados e avisa quando o resultado é limitado.
+
+Quem instalou a 1.0.19 precisa baixar e instalar a 1.0.20 manualmente uma vez: aquela versão saiu com outra chave de atualização. Da 1.0.18 para trás, a atualização automática funciona.
 
 ## Desenvolvimento
 
