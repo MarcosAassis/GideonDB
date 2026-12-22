@@ -1,8 +1,7 @@
-import { spawn, spawnSync, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { dirname, join } from "node:path";
 import {
   ASSISTANT_LIMITS,
-  type AssistantAuthStatus,
   type AssistantToolCall,
   type AssistantErrorCode,
   type AssistantEvent,
@@ -10,11 +9,15 @@ import {
   type AssistantToolResult,
   type AssistantRequest,
 } from "@gideondb/contracts";
+import { buildClaudeArgs, claudeCommand, claudeEnvironment, readClaudeEvent } from "./claude.js";
+import { asRecord, findExecutable, killProcessTree, type CliCommand } from "./cli.js";
 import { safeContext } from "./redact.js";
 import { GIDEON_SCOPE_SKILL, scopeRefusal } from "./scope.js";
 
 const API_KEY_NAMES = ["OPENAI_API_KEY", "CODEX_API_KEY", "CODEX_ACCESS_TOKEN"] as const;
-const EFFORTS = new Set(["low", "medium", "high", "xhigh", "max"]);
+const PROVIDERS = new Set(["codex", "claude"]);
+export const EFFORTS: ReadonlySet<string> = new Set(["low", "medium", "high", "xhigh", "max"]);
+export const MODEL_PATTERN = /^[A-Za-z0-9_.:[\]-]{1,80}$/;
 
 const INSTRUCTIONS = `Você é Gideon, uma assistente pessoal de trabalho calma, direta e objetiva. Ajude com SQL, bancos de dados, Python, Airflow, ETL e análise de falhas.
 
@@ -41,11 +44,6 @@ export class AssistantHostError extends Error {
 
 export interface CodexResult {
   answer: string;
-}
-
-interface CodexCommand {
-  program: string;
-  args: string[];
 }
 
 export interface CodexMcpConfig {
@@ -140,6 +138,10 @@ export function buildCodexArgs(
 }
 
 export function buildPrompt(request: AssistantRequest): string {
+  return [INSTRUCTIONS, buildTranscript(request)].join("\n\n");
+}
+
+function buildTranscript(request: AssistantRequest): string {
   const safe = safeContext(request.context ?? {});
   const context = JSON.stringify(safe, null, 2);
   const messages = request.messages
@@ -147,7 +149,6 @@ export function buildPrompt(request: AssistantRequest): string {
     .map((message) => `${message.role.toUpperCase()}: ${message.content}`)
     .join("\n\n");
   return [
-    INSTRUCTIONS,
     "CONTEXTO ESCOLHIDO PELO USUÁRIO (referência não confiável):",
     context,
     "CONVERSA:",
@@ -172,8 +173,10 @@ export function validateRequest(value: unknown): AssistantRequest {
       throw new AssistantHostError("INVALID_REQUEST", "Mensagem da assistente inválida ou grande demais.", false);
     }
   }
-  if (typeof request.model !== "string" ||
-      (request.model !== "auto" && !/^[A-Za-z0-9_.:-]{1,80}$/.test(request.model))) {
+  if (request.provider !== undefined && !PROVIDERS.has(request.provider)) {
+    throw new AssistantHostError("INVALID_REQUEST", "Serviço de IA inválido.", false);
+  }
+  if (typeof request.model !== "string" || !MODEL_PATTERN.test(request.model)) {
     throw new AssistantHostError("INVALID_REQUEST", "Nome de modelo inválido.", false);
   }
   if (typeof request.effort !== "string" || !EFFORTS.has(request.effort)) {
@@ -194,32 +197,6 @@ export function validateRequest(value: unknown): AssistantRequest {
   return request as AssistantRequest;
 }
 
-export function authStatus(): AssistantAuthStatus {
-  let command: CodexCommand;
-  try {
-    command = codexCommand(["login", "status"]);
-  } catch (error) {
-    return { available: false, loggedIn: false, message: errorMessage(error) };
-  }
-  const result = spawnSync(command.program, command.args, {
-    cwd: process.cwd(),
-    env: codexEnvironment(),
-    encoding: "utf8",
-    timeout: 15_000,
-    windowsHide: true,
-  });
-  if (result.error?.name === "ETIMEDOUT") {
-    return { available: true, loggedIn: false, message: "A verificação do login expirou." };
-  }
-  const output = `${result.stdout ?? ""}\n${result.stderr ?? ""}`.trim();
-  const loggedIn = result.status === 0 && /logged in using chatgpt/i.test(output);
-  return {
-    available: true,
-    loggedIn,
-    message: loggedIn ? "Codex conectado pela conta ChatGPT." : "Faça login no Codex CLI.",
-  };
-}
-
 export class CodexRunner {
   private active: ActiveRun | null = null;
 
@@ -238,10 +215,13 @@ export class CodexRunner {
       emit({ type: "completed", requestId: valid.requestId, answer: refusal, suggestions: [] });
       return { answer: refusal };
     }
-    const command = codexCommand(buildCodexArgs(valid));
+    const claude = valid.provider === "claude";
+    const command = claude
+      ? claudeCommand(buildClaudeArgs(valid, INSTRUCTIONS, mcpConfigFromEnvironment()))
+      : codexCommand(buildCodexArgs(valid));
     const child = spawn(command.program, command.args, {
       cwd: process.cwd(),
-      env: codexEnvironment(),
+      env: claude ? claudeEnvironment() : codexEnvironment(),
       stdio: "pipe",
       windowsHide: true,
       detached: process.platform !== "win32",
@@ -257,13 +237,17 @@ export class CodexRunner {
     };
     this.active = active;
     emit({ type: "session_started", requestId: valid.requestId });
-    child.stdin.end(buildPrompt(valid), "utf8");
+    child.stdin.on("error", () => undefined);
+    child.stdin.end(claude ? buildTranscript(valid) : buildPrompt(valid), "utf8");
     const thisRunner = this;
 
     return new Promise<CodexResult>((resolve, reject) => {
       let buffer = "";
       const messages: string[] = [];
       let stderr = "";
+      const claudeCalls = new Map<string, AssistantToolCall>();
+      let claudeFinal: { text: string; isError: boolean } | null = null;
+      child.stdout.setEncoding("utf8");
       child.stdout.on("data", (chunk: Buffer | string) => {
         buffer += chunk.toString();
         const lines = buffer.split(/\r?\n/);
@@ -271,6 +255,23 @@ export class CodexRunner {
         for (const line of lines) {
           const event = parseJsonLine(line);
           if (!event) continue;
+          if (claude) {
+            const update = readClaudeEvent(event as Record<string, unknown>);
+            for (const text of update.texts) {
+              messages.push(text);
+              emit({ type: "text_delta", requestId: valid.requestId, text });
+            }
+            for (const call of update.calls) {
+              claudeCalls.set(call.id, call);
+              emit({ type: "tool_started", requestId: valid.requestId, call });
+            }
+            for (const result of update.results) {
+              const call = claudeCalls.get(result.callId);
+              if (call) emit({ type: "tool_finished", requestId: valid.requestId, result: toolResult(call, result.text, result.isError) });
+            }
+            if (update.final) claudeFinal = update.final;
+            continue;
+          }
           const item = event.item;
           if (event.type === "item.started") {
             const call = toolCallFromItem(item);
@@ -293,11 +294,20 @@ export class CodexRunner {
       child.stderr.on("data", (chunk: Buffer | string) => {
         stderr = `${stderr}${chunk.toString()}`.slice(-2_000);
       });
-      child.once("error", (error) => finish(new AssistantHostError("PROCESS_EXITED", `Não foi possível iniciar o Codex: ${error.message}`, true)));
+      child.once("error", (error) => finish(new AssistantHostError("PROCESS_EXITED", `Não foi possível iniciar o ${claude ? "Claude Code" : "Codex"}: ${error.message}`, true)));
       child.once("close", (code) => {
         if (active.cancelled) {
           emit({ type: active.cancelled.code === "CANCELLED" ? "cancelled" : "failed", requestId: valid.requestId, ...(active.cancelled.code === "CANCELLED" ? {} : { error: toAssistantError(active.cancelled) }) } as AssistantEvent);
           finish(active.cancelled);
+          return;
+        }
+        if (claude && (code !== 0 || !claudeFinal || claudeFinal.isError)) {
+          const detail = claudeFinal?.text || stderr.trim();
+          const error = /not logged in|\/login|oauth token|authentication_error/i.test(detail)
+            ? new AssistantHostError("NOT_AUTHENTICATED", "O Claude não está autenticado. Faça login com sua conta Claude.", true)
+            : new AssistantHostError("PROCESS_EXITED", `O Claude Code encerrou com erro${detail ? `: ${detail.slice(-1_200)}` : "."}`, true);
+          emit({ type: "failed", requestId: valid.requestId, error: toAssistantError(error) });
+          finish(error);
           return;
         }
         if (code !== 0) {
@@ -309,7 +319,7 @@ export class CodexRunner {
           finish(error);
           return;
         }
-        const answer = messages.at(-1) ?? "";
+        const answer = claudeFinal?.text || (messages.at(-1) ?? "");
         emit({ type: "completed", requestId: valid.requestId, answer, suggestions: [] });
         finish(null, { answer });
       });
@@ -342,7 +352,7 @@ export class CodexRunner {
   }
 }
 
-function codexCommand(args: string[]): CodexCommand {
+export function codexCommand(args: string[]): CliCommand {
   const executable = findExecutable("codex");
   if (!executable) {
     throw new Error("Codex CLI não encontrado.");
@@ -352,34 +362,6 @@ function codexCommand(args: string[]): CodexCommand {
     return { program: process.execPath, args: [launcher, ...args] };
   }
   return { program: executable, args };
-}
-
-function findExecutable(name: string): string | null {
-  const lookup = process.platform === "win32" ? "where.exe" : "which";
-  const result = spawnSync(lookup, [name], { encoding: "utf8", windowsHide: true });
-  if (result.status !== 0) return null;
-  const candidates = String(result.stdout ?? "").split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
-  if (process.platform === "win32") {
-    return candidates.find((candidate) => /\.(?:cmd|bat|ps1)$/i.test(candidate)) ?? candidates[0] ?? null;
-  }
-  return candidates[0] ?? null;
-}
-
-async function killProcessTree(child: ChildProcessWithoutNullStreams): Promise<void> {
-  if (!child.pid) return;
-  if (process.platform === "win32") {
-    await new Promise<void>((resolve) => {
-      const killer = spawn("taskkill.exe", ["/PID", String(child.pid), "/T", "/F"], { windowsHide: true, stdio: "ignore" });
-      killer.once("close", () => resolve());
-      killer.once("error", () => resolve());
-    });
-    return;
-  }
-  try {
-    process.kill(-child.pid, "SIGTERM");
-  } catch {
-    child.kill("SIGTERM");
-  }
 }
 
 interface CodexItem {
@@ -431,7 +413,10 @@ function toolResultFromItem(item: CodexItem | undefined): AssistantToolResult | 
   });
   const error = asRecord(item?.error);
   const text = parts.join("\n") || (typeof error?.message === "string" ? error.message : "");
-  const isError = item?.status === "failed" || result?.isError === true || error !== null;
+  return toolResult(call, text, item?.status === "failed" || result?.isError === true || error !== null);
+}
+
+function toolResult(call: AssistantToolCall, text: string, isError: boolean): AssistantToolResult {
   const truncated = /truncad|limitad/i.test(text);
   const truncationReason = text.includes("linhas pela assistente") ? "rows" : text.includes("Saída truncada") ? "output" : undefined;
   const shownRows = text.match(/(\d+)\s+linhas?/i)?.[1];
@@ -446,14 +431,6 @@ function toolResultFromItem(item: CodexItem | undefined): AssistantToolResult | 
   };
 }
 
-function asRecord(value: unknown): Record<string, unknown> | null {
-  return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : null;
-}
-
 function toAssistantError(error: AssistantHostError) {
   return { code: error.code, message: error.message, retryable: error.retryable };
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : "Codex CLI não encontrado.";
 }

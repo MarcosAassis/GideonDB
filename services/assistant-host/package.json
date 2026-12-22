@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "test": "tsc -p tsconfig.json && node --test dist/codex.test.js dist/protocol.test.js dist/scope.test.js"
+    "test": "tsc -p tsconfig.json && node --test dist/codex.test.js dist/claude.test.js dist/protocol.test.js dist/scope.test.js"
   },
   "dependencies": {
     "@gideondb/contracts": "workspace:*"

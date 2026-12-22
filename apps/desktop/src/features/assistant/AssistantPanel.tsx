@@ -1,4 +1,5 @@
 import type {
+  AssistantAuthStatus,
   AssistantContext,
   AssistantConversation,
   AssistantConversationSummary,
@@ -6,6 +7,7 @@ import type {
   AssistantEvent,
   AssistantLicenseStatus,
   AssistantMessage,
+  AssistantProvider,
   AssistantReasoningEffort,
   AssistantSqlSuggestion,
   AssistantSnippet,
@@ -13,7 +15,7 @@ import type {
 } from "@gideondb/contracts";
 import { ASSISTANT_TAB_DND_TYPE } from "@gideondb/contracts";
 import { ArrowLeft, Bookmark, Bot, ChevronDown, History as HistoryIcon, MessageCircle, RefreshCw, RotateCcw, Save, Send, Sparkles, Square, Trash2, Zap } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type DragEvent as ReactDragEvent } from "react";
 import { api, errorMessage } from "../../app/api";
 import { Banner, Button } from "../../shared/ui";
 
@@ -34,16 +36,13 @@ interface ChatMessage {
 
 const DEFAULT_MODEL = "auto";
 const MODEL_STORAGE_KEY = "gideondb-assistant-model";
+const PROVIDER_STORAGE_KEY = "gideondb-assistant-provider";
 const EFFORT_STORAGE_KEY = "gideondb-assistant-effort";
 const CUSTOM_MODEL_VALUE = "__custom__";
 
-const MODEL_OPTIONS = [
-  { value: "auto", label: "Automático" },
-  { value: "gpt-6.2-sol", label: "GPT-6.2 Sol" },
-  { value: "gpt-6.2-astra", label: "GPT-6.2 Astra" },
-  { value: "gpt-6-luna", label: "GPT-6 Luna" },
-  { value: "gpt-6.1-terra", label: "GPT-6.1 Terra" },
-] as const;
+const PROVIDER_NAMES: Record<AssistantProvider, string> = { codex: "ChatGPT", claude: "Claude" };
+/** Intervalo mínimo entre buscas automáticas ao voltar para a janela. */
+const AUTH_REFRESH_INTERVAL_MS = 30_000;
 
 const EFFORT_OPTIONS: ReadonlyArray<{ value: AssistantReasoningEffort; label: string }> = [
   { value: "low", label: "Leve" },
@@ -94,6 +93,22 @@ function saveModel(value: string): void {
   }
 }
 
+function storedProvider(): AssistantProvider {
+  try {
+    return localStorage.getItem(PROVIDER_STORAGE_KEY) === "claude" ? "claude" : "codex";
+  } catch {
+    return "codex";
+  }
+}
+
+function saveProvider(value: AssistantProvider): void {
+  try {
+    localStorage.setItem(PROVIDER_STORAGE_KEY, value);
+  } catch {
+    // A sessão sem armazenamento disponível continua funcionando normalmente.
+  }
+}
+
 function storedEffort(): AssistantReasoningEffort {
   try {
     const value = localStorage.getItem(EFFORT_STORAGE_KEY);
@@ -137,10 +152,11 @@ function suggestionFor(sql: string, context: AssistantContext | null): Assistant
 export function AssistantPanel({ context, onOpenInEditor, onApplySuggestion, onDropTab }: AssistantPanelProps) {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [draft, setDraft] = useState("");
-  const [model, setModel] = useState(storedModel);
-  const [effort, setEffort] = useState<AssistantReasoningEffort>(storedEffort);
+  const [savedProvider, setProvider] = useState(storedProvider);
+  const [savedModel, setModel] = useState(storedModel);
+  const [savedEffort, setEffort] = useState<AssistantReasoningEffort>(storedEffort);
   const [modelPickerOpen, setModelPickerOpen] = useState(false);
-  const [auth, setAuth] = useState<{ loggedIn: boolean; message: string } | null>(null);
+  const [auth, setAuth] = useState<AssistantAuthStatus | null>(null);
   const [license, setLicense] = useState<AssistantLicenseStatus | null>(null);
   const [licenseError, setLicenseError] = useState<string | null>(null);
   const [authLoading, setAuthLoading] = useState(false);
@@ -154,19 +170,23 @@ export function AssistantPanel({ context, onOpenInEditor, onApplySuggestion, onD
   const [requestId, setRequestId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const messagesRef = useRef<HTMLDivElement>(null);
+  const modelPickerRef = useRef<HTMLDivElement>(null);
   const cancelRequestedRef = useRef(false);
 
-  const refreshAuth = async () => {
+  const lastAuthRefreshRef = useRef(0);
+
+  const refreshAuth = useCallback(async () => {
+    lastAuthRefreshRef.current = Date.now();
     setAuthLoading(true);
     try {
       const status = await api.assistantAuthStatus();
       setAuth(status);
     } catch (reason) {
-      setAuth({ loggedIn: false, message: errorMessage(reason) });
+      setAuth({ available: false, loggedIn: false, message: errorMessage(reason), providers: [] });
     } finally {
       setAuthLoading(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
     void api.assistantLicenseStatus()
@@ -178,9 +198,15 @@ export function AssistantPanel({ context, onOpenInEditor, onApplySuggestion, onD
   }, []);
 
   useEffect(() => {
-    if (!license?.licensed) return;
+    if (!license?.licensed) return undefined;
     void refreshAuth();
-  }, [license?.licensed]);
+    // Um login feito fora do GideonDB aparece ao voltar para a janela.
+    const refreshOnFocus = () => {
+      if (Date.now() - lastAuthRefreshRef.current >= AUTH_REFRESH_INTERVAL_MS) void refreshAuth();
+    };
+    window.addEventListener("focus", refreshOnFocus);
+    return () => window.removeEventListener("focus", refreshOnFocus);
+  }, [license?.licensed, refreshAuth]);
 
   useEffect(() => {
     const node = messagesRef.current;
@@ -192,16 +218,45 @@ export function AssistantPanel({ context, onOpenInEditor, onApplySuggestion, onD
     const closeOnEscape = (event: KeyboardEvent) => {
       if (event.key === "Escape") setModelPickerOpen(false);
     };
+    const closeOnOutsideClick = (event: PointerEvent) => {
+      if (!modelPickerRef.current?.contains(event.target as Node)) setModelPickerOpen(false);
+    };
     window.addEventListener("keydown", closeOnEscape);
-    return () => window.removeEventListener("keydown", closeOnEscape);
+    // Na fase de captura, o clique fecha mesmo onde a propagação é interrompida (editor, grade).
+    window.addEventListener("pointerdown", closeOnOutsideClick, true);
+    return () => {
+      window.removeEventListener("keydown", closeOnEscape);
+      window.removeEventListener("pointerdown", closeOnOutsideClick, true);
+    };
   }, [modelPickerOpen]);
 
-  const selectedModelOption = MODEL_OPTIONS.find((option) => option.value === model);
-  const modelSelectValue = selectedModelOption ? model : CUSTOM_MODEL_VALUE;
-  const effortIndex = Math.max(0, EFFORT_OPTIONS.findIndex((option) => option.value === effort));
-  const effortLabel = EFFORT_OPTIONS[effortIndex]?.label ?? "Leve";
-  const modelLabel = selectedModelOption?.label ?? (model.trim() || "Modelo personalizado");
-  const effortMarks = useMemo(() => EFFORT_OPTIONS.map((option) => option.label), []);
+  const connectedProviders = auth?.providers.filter((item) => item.loggedIn) ?? [];
+  // Se o serviço salvo não está conectado, usa o primeiro disponível no modo automático.
+  const fallbackProvider = connectedProviders.some((item) => item.id === savedProvider) ? undefined : connectedProviders[0];
+  const provider = fallbackProvider?.id ?? savedProvider;
+  const model = fallbackProvider ? DEFAULT_MODEL : savedModel;
+  const providerName = PROVIDER_NAMES[provider];
+  const selectedModelOption = connectedProviders.find((item) => item.id === provider)?.models.find((item) => item.id === model);
+  const customModel = model !== DEFAULT_MODEL && !selectedModelOption;
+  const modelSelectValue = `${provider}:${customModel ? CUSTOM_MODEL_VALUE : model}`;
+  const modelLabel = model === DEFAULT_MODEL
+    ? `${providerName} automático`
+    : selectedModelOption?.label ?? (model.trim() || "Modelo personalizado");
+  const effortOptions = selectedModelOption
+    ? EFFORT_OPTIONS.filter((option) => selectedModelOption.efforts.includes(option.value))
+    : EFFORT_OPTIONS;
+  // Um nível que o modelo não oferece cai para o nível disponível logo abaixo.
+  const savedEffortRank = EFFORT_OPTIONS.findIndex((option) => option.value === savedEffort);
+  const effortIndex = Math.max(0, effortOptions.filter((option) => EFFORT_OPTIONS.indexOf(option) <= savedEffortRank).length - 1);
+  const effort = effortOptions[effortIndex]?.value ?? "low";
+  const effortLabel = effortOptions[effortIndex]?.label;
+
+  function chooseModel(nextProvider: AssistantProvider, nextModel: string) {
+    setProvider(nextProvider);
+    setModel(nextModel);
+    saveProvider(nextProvider);
+    saveModel(nextModel);
+  }
 
   if (license && !license.licensed) {
     return (
@@ -247,9 +302,8 @@ export function AssistantPanel({ context, onOpenInEditor, onApplySuggestion, onD
   }
 
   function resetModelSettings() {
-    setModel(DEFAULT_MODEL);
+    chooseModel(provider, DEFAULT_MODEL);
     setEffort("low");
-    saveModel(DEFAULT_MODEL);
     saveEffort("low");
   }
 
@@ -283,13 +337,14 @@ export function AssistantPanel({ context, onOpenInEditor, onApplySuggestion, onD
         requestId: nextRequestId,
         messages: request,
         context: sourceContext ?? undefined,
+        provider,
         model: model.trim() || DEFAULT_MODEL,
         effort,
       });
       const assistantMessage: ChatMessage = {
         id: crypto.randomUUID(),
         role: "assistant",
-        content: result.answer || "Não recebi uma resposta textual do Codex.",
+        content: result.answer || "Não recebi uma resposta textual do modelo.",
         events: result.events,
         context: sourceContext,
       };
@@ -560,7 +615,7 @@ export function AssistantPanel({ context, onOpenInEditor, onApplySuggestion, onD
             {context ? "Aba atual incluída · " : "Pergunta livre · "}Enter envia · Shift+Enter quebra linha
           </small>
           <div className="assistant-composer-buttons">
-            <div className="assistant-model-picker">
+            <div className="assistant-model-picker" ref={modelPickerRef}>
               <button
                 type="button"
                 className="assistant-model-trigger"
@@ -572,13 +627,16 @@ export function AssistantPanel({ context, onOpenInEditor, onApplySuggestion, onD
               >
                 <Zap size={13} aria-hidden="true" />
                 <span className="assistant-model-trigger-name">{modelLabel}</span>
-                <span className="assistant-effort-pill">{effortLabel}</span>
+                {effortLabel ? <span className="assistant-effort-pill">{effortLabel}</span> : null}
                 <ChevronDown size={13} aria-hidden="true" />
               </button>
               {modelPickerOpen ? (
                 <div className="assistant-model-popover" role="dialog" aria-label="Configuração do modelo">
                   <div className="assistant-model-popover-head">
                     <strong>Modelo</strong>
+                    <button type="button" className="assistant-model-reset assistant-model-refresh" title="Buscar serviços e modelos conectados" aria-label="Buscar serviços e modelos conectados" disabled={authLoading} onClick={() => void refreshAuth()}>
+                      <RefreshCw size={14} className={authLoading ? "spin" : undefined} aria-hidden="true" />
+                    </button>
                     <button type="button" className="assistant-model-reset" title="Restaurar automático e esforço leve" aria-label="Restaurar configurações do modelo" onClick={resetModelSettings}>
                       <RotateCcw size={14} aria-hidden="true" />
                     </button>
@@ -589,28 +647,35 @@ export function AssistantPanel({ context, onOpenInEditor, onApplySuggestion, onD
                       aria-label="Modelo"
                       value={modelSelectValue}
                       onChange={(event) => {
-                        const value = event.target.value;
-                        const next = value === CUSTOM_MODEL_VALUE ? (selectedModelOption ? "" : model) : value;
-                        setModel(next);
-                        saveModel(next);
+                        const separator = event.target.value.indexOf(":");
+                        const value = event.target.value.slice(separator + 1);
+                        chooseModel(event.target.value.slice(0, separator) as AssistantProvider, value === CUSTOM_MODEL_VALUE ? "" : value);
                       }}
                     >
-                      {MODEL_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
-                      <option value={CUSTOM_MODEL_VALUE}>Outro modelo…</option>
+                      {(connectedProviders.length > 0 ? connectedProviders : [{ id: provider, name: providerName, models: [] }]).map((item) => (
+                        <optgroup key={item.id} label={item.name}>
+                          <option value={`${item.id}:${DEFAULT_MODEL}`}>{item.name} automático</option>
+                          {item.models.map((option) => <option key={option.id} value={`${item.id}:${option.id}`} title={option.description}>{option.label}</option>)}
+                          <option value={`${item.id}:${CUSTOM_MODEL_VALUE}`}>Outro modelo {item.name}…</option>
+                        </optgroup>
+                      ))}
                     </select>
                   </label>
-                  {modelSelectValue === CUSTOM_MODEL_VALUE ? (
+                  {auth?.providers.filter((item) => !item.loggedIn).map((item) => (
+                    <small key={item.id} className="assistant-model-note">{item.name}: {item.message}</small>
+                  ))}
+                  {customModel ? (
                     <input
                       className="assistant-custom-model"
                       aria-label="Nome do modelo personalizado"
-                      placeholder="Nome aceito pelo Codex CLI"
+                      placeholder={provider === "claude" ? "Nome aceito pelo Claude Code" : "Nome aceito pelo Codex CLI"}
                       value={model}
                       onChange={(event) => {
-                        setModel(event.target.value);
-                        saveModel(event.target.value);
+                        chooseModel(provider, event.target.value);
                       }}
                     />
                   ) : null}
+                  {effortOptions.length > 0 ? <>
                   <div className="assistant-effort-head">
                     <span>ESFORÇO DE RACIOCÍNIO</span>
                     <strong>{effortLabel}</strong>
@@ -620,17 +685,18 @@ export function AssistantPanel({ context, onOpenInEditor, onApplySuggestion, onD
                     aria-label="Esforço de raciocínio"
                     type="range"
                     min="0"
-                    max={EFFORT_OPTIONS.length - 1}
+                    max={effortOptions.length - 1}
                     step="1"
                     value={effortIndex}
                     onChange={(event) => {
-                      const next = EFFORT_OPTIONS[Number(event.target.value)]?.value ?? "low";
+                      const next = effortOptions[Number(event.target.value)]?.value ?? "low";
                       setEffort(next);
                       saveEffort(next);
                     }}
                   />
-                  <div className="assistant-effort-labels">{effortMarks.map((mark) => <span key={mark}>{mark}</span>)}</div>
+                  <div className="assistant-effort-labels">{effortOptions.map((option) => <span key={option.value}>{option.label}</span>)}</div>
                   <small className="assistant-model-note">Leve prioriza velocidade; níveis altos podem levar mais tempo.</small>
+                  </> : <small className="assistant-model-note">Este modelo não permite ajustar o esforço de raciocínio.</small>}
                 </div>
               ) : null}
             </div>

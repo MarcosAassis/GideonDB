@@ -1,5 +1,6 @@
 import { createInterface } from "node:readline";
-import { AssistantHostError, CodexRunner, authStatus, type CodexResult } from "./codex.js";
+import { AssistantHostError, CodexRunner, type CodexResult } from "./codex.js";
+import { authStatus } from "./providers.js";
 import type { AssistantEvent, AssistantRequest } from "@gideondb/contracts";
 
 const runner = new CodexRunner();
@@ -23,7 +24,7 @@ async function dispatch(message: Record<string, unknown>): Promise<void> {
       return;
     }
     if (method === "auth_status") {
-      await send({ id, ok: true, result: authStatus() });
+      await send({ id, ok: true, result: await authStatus() });
       return;
     }
     if (method === "status") {

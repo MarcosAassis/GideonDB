@@ -4,6 +4,8 @@ export type AssistantMessageRole = "user" | "assistant" | "tool";
 
 export type AssistantReasoningEffort = "low" | "medium" | "high" | "xhigh" | "max";
 
+export type AssistantProvider = "codex" | "claude";
+
 export interface AssistantMessage {
   id?: string;
   role: AssistantMessageRole;
@@ -77,6 +79,8 @@ export interface AssistantRequest {
   requestId: string;
   messages: AssistantMessage[];
   context?: AssistantContext;
+  /** Sem provedor informado, o pedido usa o Codex. */
+  provider?: AssistantProvider;
   model: string;
   effort: AssistantReasoningEffort;
 }
@@ -166,10 +170,28 @@ export interface AssistantStatus {
   activeTool: AssistantToolName | null;
 }
 
+export interface AssistantModelOption {
+  id: string;
+  label: string;
+  description: string;
+  /** Vazio quando o modelo não permite ajustar o esforço. */
+  efforts: AssistantReasoningEffort[];
+}
+
+export interface AssistantProviderStatus {
+  id: AssistantProvider;
+  name: string;
+  available: boolean;
+  loggedIn: boolean;
+  message: string;
+  models: AssistantModelOption[];
+}
+
 export interface AssistantAuthStatus {
   available: boolean;
   loggedIn: boolean;
   message: string;
+  providers: AssistantProviderStatus[];
 }
 
 export interface AssistantLicenseStatus {

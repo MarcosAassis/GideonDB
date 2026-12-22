@@ -878,6 +878,7 @@ button:disabled { cursor: not-allowed; }
 .assistant-model-popover-head, .assistant-effort-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .assistant-model-popover-head strong { font-size: 13px; }
 .assistant-model-reset { display: grid; place-items: center; width: 28px; height: 28px; border: 0; border-radius: 50%; background: var(--bg-sunken); color: var(--text-muted); cursor: pointer; }
+.assistant-model-refresh { margin-left: auto; }
 .assistant-model-reset:hover { color: var(--text); background: var(--accent-soft); }
 .assistant-model-option { display: grid; gap: 6px; }
 .assistant-model-option > span, .assistant-effort-head > span { color: var(--text-muted); font-size: 10px; font-weight: 700; letter-spacing: .08em; }
