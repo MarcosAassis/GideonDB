@@ -45,7 +45,7 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDBFNTIyQjMwQTlFRTczODEKUldTQmMrNnBNQ3RTRHV6TDdPSWRHdnd6M2NoUnYzczZ0Mm5kM0hlQU1rQkw5QlJaczY3MkFhMzEK",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDg2NDNCQzM3NDFEMTFGNDAKUldSQUg5RkJON3hEaHB6bHd3QVlpTERwTlhaMzZ5cW5meFBZeG9NTUtOR0w1L3VkOTdUd3QzK3cK",
       "endpoints": [
         "https://github.com/MarcosAassis/GideonDB/releases/latest/download/latest.json"
       ]
