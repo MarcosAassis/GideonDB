@@ -2,6 +2,7 @@ import type {
   AssistantContext,
   AssistantConversation,
   AssistantConversationSummary,
+  AssistantEditMode,
   AssistantEvent,
   AssistantLicenseStatus,
   AssistantMessage,
@@ -10,14 +11,17 @@ import type {
   AssistantSnippet,
   AssistantToolName,
 } from "@gideondb/contracts";
-import { ArrowLeft, Bookmark, Bot, ChevronDown, History as HistoryIcon, RefreshCw, RotateCcw, Save, Send, Sparkles, Square, Trash2, X, Zap } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { ASSISTANT_TAB_DND_TYPE } from "@gideondb/contracts";
+import { ArrowLeft, Bookmark, Bot, ChevronDown, History as HistoryIcon, MessageCircle, RefreshCw, RotateCcw, Save, Send, Sparkles, Square, Trash2, Zap } from "lucide-react";
+import { useEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent } from "react";
 import { api, errorMessage } from "../../app/api";
 import { Banner, Button } from "../../shared/ui";
 
 interface AssistantPanelProps {
   context: AssistantContext | null;
   onOpenInEditor: (suggestion: AssistantSqlSuggestion) => void;
+  onApplySuggestion: (suggestion: AssistantSqlSuggestion, mode: AssistantEditMode) => void;
+  onDropTab: (tabId: string) => void;
 }
 
 interface ChatMessage {
@@ -25,6 +29,7 @@ interface ChatMessage {
   role: "user" | "assistant";
   content: string;
   events?: AssistantEvent[];
+  context?: AssistantContext | null;
 }
 
 const DEFAULT_MODEL = "auto";
@@ -60,6 +65,8 @@ const TOOL_LABELS: Record<AssistantToolName, string> = {
 function requestContext(source: AssistantContext | null): AssistantContext | undefined {
   if (!source) return undefined;
   return {
+    tabId: source.tabId,
+    tabTitle: source.tabTitle,
     connectionId: source.connectionId,
     connectionName: source.connectionName,
     engine: source.engine,
@@ -116,6 +123,9 @@ function suggestionFor(sql: string, context: AssistantContext | null): Assistant
     title: "SQL sugerido pela Gideon",
     sql,
     kind: /^explain\b/i.test(sql) ? "explain" : "query",
+    tabId: context?.tabId ?? null,
+    sourceSql: context?.sql ?? null,
+    sourceSelectedSql: context?.selectedSql ?? null,
     connectionId: context?.connectionId ?? null,
     database: context?.database ?? null,
     engine: context?.engine ?? null,
@@ -124,7 +134,7 @@ function suggestionFor(sql: string, context: AssistantContext | null): Assistant
   };
 }
 
-export function AssistantPanel({ context, onOpenInEditor }: AssistantPanelProps) {
+export function AssistantPanel({ context, onOpenInEditor, onApplySuggestion, onDropTab }: AssistantPanelProps) {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [draft, setDraft] = useState("");
   const [model, setModel] = useState(storedModel);
@@ -249,6 +259,7 @@ export function AssistantPanel({ context, onOpenInEditor }: AssistantPanelProps)
     const user: ChatMessage = { id: crypto.randomUUID(), role: "user", content };
     const nextMessages = [...messages, user].slice(-15);
     const request: AssistantMessage[] = nextMessages.map(({ role, content: text }) => ({ role, content: text }));
+    const sourceContext = requestContext(context) ?? null;
     const nextRequestId = `ui-${crypto.randomUUID()}`;
     setMessages(nextMessages);
     setDraft("");
@@ -271,7 +282,7 @@ export function AssistantPanel({ context, onOpenInEditor }: AssistantPanelProps)
       const result = await api.assistantRun({
         requestId: nextRequestId,
         messages: request,
-        context: requestContext(context),
+        context: sourceContext ?? undefined,
         model: model.trim() || DEFAULT_MODEL,
         effort,
       });
@@ -280,6 +291,7 @@ export function AssistantPanel({ context, onOpenInEditor }: AssistantPanelProps)
         role: "assistant",
         content: result.answer || "Não recebi uma resposta textual do Codex.",
         events: result.events,
+        context: sourceContext,
       };
       const completedMessages = [...nextMessages, assistantMessage];
       setMessages(completedMessages);
@@ -346,17 +358,34 @@ export function AssistantPanel({ context, onOpenInEditor }: AssistantPanelProps)
     }
   }
 
-  async function saveSnippet(content: string, fallbackTitle: string) {
-    const selected = window.getSelection()?.toString().trim() ?? "";
-    const value = selected || content.trim();
+  async function saveAssistantResponseSnippet(content: string, sourceContext: AssistantContext | null) {
+    const value = content.trim();
     if (!value) return;
     try {
       await api.saveAssistantSnippet({
-        title: selected ? "Trecho selecionado" : fallbackTitle,
+        title: sourceContext?.tabTitle ? `Resposta da Gideon - ${sourceContext.tabTitle}` : "Resposta da Gideon",
         content: value,
         conversationId,
       });
       setSaveNotice("Trecho salvo no histórico local.");
+    } catch (reason) {
+      setError(errorMessage(reason));
+    }
+  }
+
+  async function saveTabSelection(sourceContext: AssistantContext | null) {
+    const value = sourceContext?.selectedSql?.trim() ?? "";
+    if (!sourceContext || !value) {
+      setSaveNotice("Selecione um trecho na aba antes de salvar.");
+      return;
+    }
+    try {
+      await api.saveAssistantSnippet({
+        title: sourceContext.tabTitle ? `Trecho da aba - ${sourceContext.tabTitle}` : "Trecho da aba",
+        content: value,
+        conversationId,
+      });
+      setSaveNotice("Trecho da aba salvo no histÃ³rico local.");
     } catch (reason) {
       setError(errorMessage(reason));
     }
@@ -379,12 +408,32 @@ export function AssistantPanel({ context, onOpenInEditor }: AssistantPanelProps)
     setHistoryOpen(false);
   }
 
+  function acceptDraggedTab(event: ReactDragEvent<HTMLDivElement>) {
+    event.preventDefault();
+    const raw = event.dataTransfer.getData(ASSISTANT_TAB_DND_TYPE);
+    if (!raw) return;
+    try {
+      const parsed = JSON.parse(raw) as AssistantContext;
+      if (!parsed.tabId || !parsed.tabTitle) return;
+      onDropTab(parsed.tabId);
+      setSaveNotice(`Aba "${parsed.tabTitle}" ativada para a Gideon.`);
+    } catch {
+      setError("Não foi possível anexar essa aba à Gideon.");
+    }
+  }
+
+  function allowDraggedTab(event: ReactDragEvent<HTMLDivElement>) {
+    if (!Array.from(event.dataTransfer.types).includes(ASSISTANT_TAB_DND_TYPE)) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "copy";
+  }
+
   if (historyOpen) {
     return <AssistantHistory onClose={() => setHistoryOpen(false)} onOpen={openSavedConversation} />;
   }
 
   return (
-    <div className="assistant-panel">
+    <div className="assistant-panel" data-assistant-tab-drop="true" onDragOver={allowDraggedTab} onDrop={acceptDraggedTab}>
       <div className="assistant-intro">
         <div className="assistant-mark"><Sparkles size={16} aria-hidden="true" /></div>
         <div>
@@ -398,7 +447,7 @@ export function AssistantPanel({ context, onOpenInEditor }: AssistantPanelProps)
           <Save size={14} aria-hidden="true" />
         </button>
         <button type="button" className="assistant-icon-button" aria-label="Nova conversa" title="Nova conversa" disabled={running} onClick={clearConversation}>
-          <X size={14} aria-hidden="true" />
+          <MessageCircle size={14} aria-hidden="true" />
         </button>
       </div>
 
@@ -412,6 +461,11 @@ export function AssistantPanel({ context, onOpenInEditor }: AssistantPanelProps)
       ) : null}
       {error ? <Banner tone="error">{error}</Banner> : null}
       {saveNotice ? <Banner tone="ok">{saveNotice}</Banner> : null}
+      {context?.tabId ? (
+        <div className="assistant-context-chip"><span>Aba ativa: <strong>{context.tabTitle ?? "consulta"}</strong></span></div>
+      ) : (
+        <div className="assistant-drop-hint">Arraste uma aba de consulta para cá ou ative uma aba antes de perguntar.</div>
+      )}
 
       <div className="assistant-messages" ref={messagesRef} aria-live="polite">
         {messages.length === 0 ? (
@@ -422,6 +476,7 @@ export function AssistantPanel({ context, onOpenInEditor }: AssistantPanelProps)
         ) : messages.map((message) => {
           const blocks = message.role === "assistant" ? sqlBlocks(message.content) : [];
           const tools = message.events?.filter((event): event is Extract<AssistantEvent, { type: "tool_started" }> => event.type === "tool_started") ?? [];
+          const sourceContext = message.context ?? context;
           return (
             <article key={message.id} className={`assistant-message assistant-message-${message.role}`}>
               {message.role === "assistant" && tools.length > 0 ? (
@@ -437,16 +492,25 @@ export function AssistantPanel({ context, onOpenInEditor }: AssistantPanelProps)
                   {blocks.map((sql) => (
                     <div key={sql} className="assistant-suggestion">
                       <pre>{sql}</pre>
-                      <Button variant="secondary" onClick={() => onOpenInEditor(suggestionFor(sql, context))}>Abrir no editor</Button>
+                      <Button variant="secondary" onClick={() => onOpenInEditor(suggestionFor(sql, sourceContext))}>Abrir em nova aba</Button>
+                      <Button variant="secondary" onClick={() => onApplySuggestion(suggestionFor(sql, sourceContext), "replace_tab")}>Substituir SQL da aba</Button>
+                      {sourceContext?.selectedSql ? (
+                        <Button variant="secondary" onClick={() => onApplySuggestion(suggestionFor(sql, sourceContext), "replace_selection")}>Substituir seleção</Button>
+                      ) : null}
                     </div>
                   ))}
                 </div>
               ) : null}
               {message.role === "assistant" ? (
                 <div className="assistant-message-actions">
-                  <Button variant="secondary" onClick={() => void saveSnippet(message.content, "Resposta da Gideon")}>
-                    <Bookmark size={12} aria-hidden="true" /> Salvar trecho
+                  <Button variant="secondary" onClick={() => void saveAssistantResponseSnippet(message.content, sourceContext)}>
+                    <Bookmark size={12} aria-hidden="true" /> Salvar resposta
                   </Button>
+                  {sourceContext?.selectedSql ? (
+                    <Button variant="secondary" onClick={() => void saveTabSelection(sourceContext)}>
+                      <Bookmark size={12} aria-hidden="true" /> Salvar seleção da aba
+                    </Button>
+                  ) : null}
                 </div>
               ) : null}
             </article>

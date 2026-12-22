@@ -1,4 +1,4 @@
-import type { AssistantContext, Catalog, Connection, QueryPage, ScriptGroup } from "@gideondb/contracts";
+import type { AssistantContext, AssistantEditRequest, Catalog, Connection, QueryPage, ScriptGroup } from "@gideondb/contracts";
 import { Columns2, Database, Download, FoldHorizontal, PanelBottom, Play, Plug, Plus, Save, Square, Star, Unplug, X } from "lucide-react";
 import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { createPortal } from "react-dom";
@@ -225,6 +225,11 @@ export function QueryWorkspace({
   onStatus,
   onTabDatabase,
   onAssistantContext,
+  onAssistantTabDrop,
+  assistantFocusTabId,
+  onAssistantFocusConsumed,
+  assistantEditRequest,
+  onAssistantEditConsumed,
   onMenuState,
   onOpenSqlFile,
   onCommandPalette,
@@ -253,6 +258,11 @@ export function QueryWorkspace({
   onStatus: (text: string) => void;
   onTabDatabase: (context: { connectionId: string; database: string } | null) => void;
   onAssistantContext?: (context: AssistantContext | null) => void;
+  onAssistantTabDrop?: (tabId: string) => void;
+  assistantFocusTabId?: string | null;
+  onAssistantFocusConsumed?: () => void;
+  assistantEditRequest?: AssistantEditRequest | null;
+  onAssistantEditConsumed?: () => void;
   onMenuState?: (menu: QueryMenuState | null) => void;
   onOpenSqlFile?: () => void;
   onCommandPalette?: () => void;
@@ -280,7 +290,7 @@ export function QueryWorkspace({
   const focusedPaneRef = useRef(focusedPane);
   const editorRefs = useRef<Record<QueryPane, SqlEditorHandle | null>>({ primary: null, secondary: null });
   const splitRef = useRef(split);
-  const dragRef = useRef<{ id: string; x: number; y: number; dragging: boolean } | null>(null);
+  const dragRef = useRef<{ id: string; x: number; y: number; dragging: boolean; assistant: boolean } | null>(null);
   const dropRef = useRef<{ pane: QueryPane; zone: DropZone } | null>(null);
   const suppressClick = useRef(false);
   const [dragTab, setDragTab] = useState<string | null>(null);
@@ -314,6 +324,8 @@ export function QueryWorkspace({
   const editorRef = { get current() { return editorRefs.current[focusedPaneRef.current]; } };
   const workspaceMenuRef = useRef<HTMLDivElement>(null);
   const [workspaceMenu, setWorkspaceMenu] = useState<{ kind: "editor" | "blank"; x: number; y: number } | null>(null);
+  const [assistantEdit, setAssistantEdit] = useState<{ request: AssistantEditRequest; current: string; targetTabId: string } | null>(null);
+  const assistantEditToken = useRef<number | null>(null);
   const commandRef = useRef<(command: QueryMenuCommand) => void>(() => undefined);
   const extraRef = useRef<(id: string) => void>(() => undefined);
   const editorHeightRef = useRef(editorHeight);
@@ -325,6 +337,30 @@ export function QueryWorkspace({
   const tabConnectionId = tabConnection?.id;
   const tabDatabase = active?.engine === "sqlserver" ? active.database : null;
 
+  function contextForTab(tab: QueryTab): AssistantContext {
+    const connection = connections.find((item) => item.id === tab.connectionId) ?? null;
+    const page = visiblePage(tab.pages);
+    const preview = page?.rows.slice(0, 20).map((row) => row.map((cell) => cell === null ? null : cell.slice(0, 1000))) ?? [];
+    return {
+      tabId: tab.id,
+      tabTitle: tab.title,
+      connectionId: tab.connectionId,
+      connectionName: connection?.name ?? null,
+      engine: tab.engine,
+      database: tab.database,
+      sql: tab.sql || null,
+      selectedSql: selectedSql[tab.id] || null,
+      errorMessage: tab.error,
+      result: page ? {
+        columns: page.columns.map((column) => column.name),
+        preview,
+        rowCount: page.rowCount ?? (page.done ? page.fetched : null),
+        durationMs: page.durationMs,
+        truncated: page.truncated,
+      } : null,
+    };
+  }
+
   useEffect(() => {
     onTabDatabase(tabConnectionId && tabDatabase ? { connectionId: tabConnectionId, database: tabDatabase } : null);
   }, [tabConnectionId, tabDatabase, onTabDatabase]);
@@ -335,25 +371,40 @@ export function QueryWorkspace({
       onAssistantContext(null);
       return;
     }
-    const page = visiblePage(active.pages);
-    const preview = page?.rows.slice(0, 20).map((row) => row.map((cell) => cell === null ? null : cell.slice(0, 1000))) ?? [];
-    onAssistantContext({
-      connectionId: active.connectionId,
-      connectionName: tabConnection?.name ?? null,
-      engine: active.engine,
-      database: active.database,
-      sql: active.sql || null,
-      selectedSql: selectedSql[active.id] || null,
-      errorMessage: active.error,
-      result: page ? {
-        columns: page.columns.map((column) => column.name),
-        preview,
-        rowCount: page.rowCount ?? (page.done ? page.fetched : null),
-        durationMs: page.durationMs,
-        truncated: page.truncated,
-      } : null,
-    });
-  }, [active, onAssistantContext, selectedSql, tabConnection?.name]);
+    onAssistantContext(contextForTab(active));
+  }, [active, connections, onAssistantContext, selectedSql]);
+
+  useEffect(() => {
+    if (!assistantEditRequest || assistantEditToken.current === assistantEditRequest.token) return;
+    assistantEditToken.current = assistantEditRequest.token;
+    onAssistantEditConsumed?.();
+    const targetTabId = assistantEditRequest.suggestion.tabId;
+    const target = targetTabId ? tabs.find((tab) => tab.id === targetTabId) : undefined;
+    if (!target) {
+      onStatus("A aba de origem não está mais aberta.");
+      return;
+    }
+    if (target.running) {
+      onStatus("Pare a execução da aba antes de alterar o SQL.");
+      return;
+    }
+    const expected = assistantEditRequest.mode === "replace_selection"
+      ? assistantEditRequest.suggestion.sourceSelectedSql
+      : assistantEditRequest.suggestion.sourceSql;
+    const current = assistantEditRequest.mode === "replace_selection" ? selectedSql[target.id] ?? "" : target.sql;
+    if (!expected || current !== expected) {
+      onStatus("A aba mudou desde a análise. Envie a aba novamente para aplicar a correção.");
+      return;
+    }
+    setAssistantEdit({ request: assistantEditRequest, current, targetTabId: target.id });
+  }, [assistantEditRequest, onAssistantEditConsumed, onStatus, selectedSql, tabs]);
+
+  useEffect(() => {
+    if (!assistantFocusTabId) return;
+    const target = tabs.find((tab) => tab.id === assistantFocusTabId);
+    if (target) focusTab(target.id, target.pane === "secondary" ? "secondary" : "primary");
+    onAssistantFocusConsumed?.();
+  }, [assistantFocusTabId, onAssistantFocusConsumed, tabs]);
 
   useEffect(() => {
     setPaneActive((current) => {
@@ -1014,7 +1065,7 @@ export function QueryWorkspace({
 
   function trackTabDrag(tabId: string, event: ReactPointerEvent<HTMLButtonElement>) {
     if (event.button !== 0) return;
-    dragRef.current = { id: tabId, x: event.clientX, y: event.clientY, dragging: false };
+    dragRef.current = { id: tabId, x: event.clientX, y: event.clientY, dragging: false, assistant: false };
     event.currentTarget.setPointerCapture(event.pointerId);
   }
 
@@ -1024,6 +1075,14 @@ export function QueryWorkspace({
     if (!drag.dragging && Math.hypot(event.clientX - drag.x, event.clientY - drag.y) < 6) return;
     drag.dragging = true;
     setDragTab(tabId);
+    const assistantDrop = document.elementsFromPoint(event.clientX, event.clientY)
+      .some((element) => element.closest("[data-assistant-tab-drop]"));
+    drag.assistant = assistantDrop;
+    if (assistantDrop) {
+      dropRef.current = null;
+      setDropPreview(null);
+      return;
+    }
     const paneNode = document.elementFromPoint(event.clientX, event.clientY)?.closest("[data-pane]");
     const paneName = paneNode?.getAttribute("data-pane");
     const pane: QueryPane | null = paneName === "primary" ? "primary" : paneName === "secondary" ? "secondary" : null;
@@ -1038,13 +1097,21 @@ export function QueryWorkspace({
     setDropPreview(next);
   }
 
-  function finishTabDrag(tabId: string) {
+  function finishTabDrag(tabId: string, event: ReactPointerEvent<HTMLButtonElement>) {
     const drag = dragRef.current;
     dragRef.current = null;
     const drop = dropRef.current;
     dropRef.current = null;
     setDragTab(null);
     setDropPreview(null);
+    const assistantDrop = drag?.assistant || document.elementsFromPoint(event.clientX, event.clientY)
+      .some((element) => element.closest("[data-assistant-tab-drop]"));
+    const draggedTab = tabsRef.current.find((item) => item.id === tabId);
+    if (drag?.dragging && drag.id === tabId && assistantDrop && draggedTab) {
+      suppressClick.current = true;
+      onAssistantTabDrop?.(draggedTab.id);
+      return;
+    }
     if (!drag?.dragging || drag.id !== tabId || !drop) return;
     suppressClick.current = true;
     const currentPane = tabsRef.current.find((tab) => tab.id === tabId)?.pane === "secondary" ? "secondary" : "primary";
@@ -1053,6 +1120,35 @@ export function QueryWorkspace({
       return;
     }
     placeTab(tabId, drop.zone);
+  }
+
+  async function applyAssistantEdit() {
+    const edit = assistantEdit;
+    if (!edit) return;
+    const target = tabsRef.current.find((tab) => tab.id === edit.targetTabId);
+    if (!target || target.running) {
+      setAssistantEdit(null);
+      onStatus("A aba não pode ser alterada enquanto está executando.");
+      return;
+    }
+    const pane = target.pane === "secondary" ? "secondary" : "primary";
+    setAssistantEdit(null);
+    focusTab(target.id, pane);
+    onStatus("A Gideon está escrevendo no editor…");
+    await new Promise<void>((resolve) => {
+      window.requestAnimationFrame(() => window.requestAnimationFrame(() => resolve()));
+    });
+    const editor = editorRefs.current[pane];
+    const applied = edit.request.mode === "replace_selection"
+      ? await (editor?.replaceSelectionAnimated(edit.request.suggestion.sql) ?? false)
+      : await (editor?.replaceAllAnimated(edit.request.suggestion.sql) ?? false);
+    if (!applied) {
+      onStatus(edit.request.mode === "replace_selection"
+        ? "A escrita foi interrompida porque a seleção mudou."
+        : "A escrita foi interrompida porque o editor mudou.");
+      return;
+    }
+    onStatus("Sugestão escrita no editor. O arquivo ainda não foi salvo.");
   }
 
   function addTab(plain = false, pane: QueryPane = focusedPaneRef.current) {
@@ -1252,8 +1348,8 @@ export function QueryWorkspace({
                 title={[tab.title, name, tab.database, tab.running ? "Executando" : connected ? "Conectado" : "Desconectado"].filter(Boolean).join(" · ")}
                 onPointerDown={(event) => trackTabDrag(tab.id, event)}
                 onPointerMove={(event) => moveTabDrag(tab.id, event)}
-                onPointerUp={() => finishTabDrag(tab.id)}
-                onPointerCancel={() => finishTabDrag(tab.id)}
+                onPointerUp={(event) => finishTabDrag(tab.id, event)}
+                onPointerCancel={(event) => finishTabDrag(tab.id, event)}
                 onClick={() => {
                   if (suppressClick.current) {
                     suppressClick.current = false;
@@ -1612,6 +1708,28 @@ export function QueryWorkspace({
             <Button variant="secondary" onClick={() => setConfirmSql(null)}>
               Cancelar
             </Button>
+          </div>
+        </Dialog>
+      ) : null}
+      {assistantEdit ? (
+        <Dialog title="Aplicar sugestão da Gideon" onClose={() => setAssistantEdit(null)}>
+          <p>
+            A Gideon preparou uma alteração para a aba. Revise a prévia e confirme; ela será escrita gradualmente no editor e o SQL não será executado automaticamente.
+            {assistantEdit.request.mode === "replace_selection" ? " A seleção será substituída." : " O conteúdo inteiro da aba será substituído."}
+          </p>
+          <div className="assistant-edit-preview">
+            <div>
+              <strong>Atual</strong>
+              <pre>{assistantEdit.current}</pre>
+            </div>
+            <div>
+              <strong>Sugestão</strong>
+              <pre>{assistantEdit.request.suggestion.sql}</pre>
+            </div>
+          </div>
+          <div className="form-actions">
+            <Button variant="primary" onClick={() => void applyAssistantEdit()}>Escrever no editor</Button>
+            <Button variant="secondary" onClick={() => setAssistantEdit(null)}>Cancelar</Button>
           </div>
         </Dialog>
       ) : null}

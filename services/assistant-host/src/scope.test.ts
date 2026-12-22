@@ -22,6 +22,7 @@ test("recusa assuntos gerais fora do GideonDB", () => {
 test("permite SQL e análise de dados", () => {
   assert.equal(scopeRefusal(request("otimize esta consulta SQL")), null);
   assert.equal(scopeRefusal(request("analise as vendas de bolos por mês")), null);
+  assert.equal(scopeRefusal(request("monte o saldo atual por conta e periodo, somando o saldo anterior ao saldo atual")), null);
 });
 
 test("permite perguntas curtas quando há contexto de consulta", () => {

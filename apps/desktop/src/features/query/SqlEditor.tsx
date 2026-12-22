@@ -7,12 +7,17 @@ import { currentEditorTheme, ensureMonaco, setEditorContext, type SqlCodeEditor 
 
 type SqlModel = ReturnType<SqlCodeEditor["getModel"]> & object;
 type SqlView = NonNullable<ReturnType<SqlCodeEditor["saveViewState"]>>;
+type SqlRange = ReturnType<SqlModel["getFullModelRange"]>;
 
 export interface SqlEditorHandle {
   run: (command: SqlEditCommand) => void;
   trigger: (action: string) => void;
   textToRun: () => string;
   selectedText: () => string;
+  replaceAll: (text: string) => void;
+  replaceSelection: (text: string) => boolean;
+  replaceAllAnimated: (text: string) => Promise<boolean>;
+  replaceSelectionAnimated: (text: string) => Promise<boolean>;
 }
 
 const sharedModels = new Map<string, SqlModel>();
@@ -26,6 +31,39 @@ const editorCommands = {
   paste: "editor.action.clipboardPasteAction",
   find: "actions.find", replace: "editor.action.startFindReplaceAction",
 };
+
+const ASSISTANT_WRITE_CHUNK = 24;
+const ASSISTANT_WRITE_DELAY = 14;
+
+function pause(ms: number): Promise<void> {
+  return new Promise((resolve) => window.setTimeout(resolve, ms));
+}
+
+async function animateReplacement(editor: SqlCodeEditor, model: SqlModel, range: SqlRange, text: string): Promise<boolean> {
+  const startOffset = model.getOffsetAt(range.getStartPosition());
+  let written = 0;
+  let expected = model.getValue();
+
+  editor.pushUndoStop();
+  const first = text.slice(0, ASSISTANT_WRITE_CHUNK);
+  editor.executeEdits("gideon-assistant", [{ range, text: first, forceMoveMarkers: true }]);
+  written = first.length;
+  expected = model.getValue();
+
+  while (written < text.length) {
+    await pause(ASSISTANT_WRITE_DELAY);
+    if (model.isDisposed() || model.getValue() !== expected) return false;
+    const position = model.getPositionAt(startOffset + written);
+    const next = text.slice(written, written + ASSISTANT_WRITE_CHUNK);
+    editor.executeEdits("gideon-assistant", [{ range: { startLineNumber: position.lineNumber, startColumn: position.column, endLineNumber: position.lineNumber, endColumn: position.column }, text: next, forceMoveMarkers: true }]);
+    written += next.length;
+    expected = model.getValue();
+  }
+
+  editor.pushUndoStop();
+  editor.focus();
+  return true;
+}
 
 export function SqlEditor({
   modelId = "editor",
@@ -92,6 +130,39 @@ export function SqlEditor({
       const editor = instance.current;
       const model = editor?.getModel();
       return editor && model ? selectedText(editor, model) : "";
+    },
+    replaceAll(text) {
+      const editor = instance.current;
+      const model = editor?.getModel();
+      if (!editor || !model) return;
+      editor.pushUndoStop();
+      editor.executeEdits("gideon-assistant", [{ range: model.getFullModelRange(), text, forceMoveMarkers: true }]);
+      editor.pushUndoStop();
+      editor.focus();
+    },
+    replaceSelection(text) {
+      const editor = instance.current;
+      const model = editor?.getModel();
+      const selection = editor?.getSelections()?.find((item) => !item.isEmpty());
+      if (!editor || !model || !selection) return false;
+      editor.pushUndoStop();
+      editor.executeEdits("gideon-assistant", [{ range: selection, text, forceMoveMarkers: true }]);
+      editor.pushUndoStop();
+      editor.focus();
+      return true;
+    },
+    async replaceAllAnimated(text) {
+      const editor = instance.current;
+      const model = editor?.getModel();
+      if (!editor || !model) return false;
+      return animateReplacement(editor, model, model.getFullModelRange(), text);
+    },
+    async replaceSelectionAnimated(text) {
+      const editor = instance.current;
+      const model = editor?.getModel();
+      const selection = editor?.getSelections()?.find((item) => !item.isEmpty());
+      if (!editor || !model || !selection) return false;
+      return animateReplacement(editor, model, selection, text);
     },
   }), []);
 

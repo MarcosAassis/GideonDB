@@ -60,6 +60,8 @@ export interface AssistantResultSummary {
 
 /** Contexto seguro e escolhido pelo usuário; não inclui host, usuário ou senha. */
 export interface AssistantContext {
+  tabId?: string | null;
+  tabTitle?: string | null;
   connectionId?: string | null;
   connectionName?: string | null;
   engine?: Engine | null;
@@ -183,12 +185,25 @@ export interface AssistantSqlSuggestion {
   title: string;
   sql: string;
   kind: AssistantSqlSuggestionKind;
+  tabId: string | null;
+  sourceSql: string | null;
+  sourceSelectedSql: string | null;
   connectionId: string | null;
   database: string | null;
   engine: Engine | null;
   reviewRequired: true;
   openInEditor: true;
 }
+
+export type AssistantEditMode = "replace_tab" | "replace_selection";
+
+export interface AssistantEditRequest {
+  suggestion: AssistantSqlSuggestion;
+  mode: AssistantEditMode;
+  token: number;
+}
+
+export const ASSISTANT_TAB_DND_TYPE = "application/x-gideondb-assistant-tab";
 
 export const ASSISTANT_LIMITS = {
   maxMessages: 16,

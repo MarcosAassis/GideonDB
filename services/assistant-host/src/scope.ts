@@ -29,6 +29,7 @@ const DOMAIN_TERMS = [
   "dados", "analise", "análise", "relatorio", "relatório", "dashboard", "indicador", "metrica", "métrica", "estatistica", "estatística",
   "csv", "excel", "etl", "elt", "airflow", "python", "pandas", "dataframe", "performance", "indice", "índice", "transacao", "transação",
   "backup", "replicacao", "replicação", "permissao", "permissão", "otimizacao", "otimização", "plano de execucao", "plano de execução", "explain", "falha", "erro",
+  "saldo", "conta contábil", "conta contabil", "período", "periodo", "somar", "soma", "acumulado", "fechamento", "financeiro", "movimentação", "movimentacao",
 ];
 
 const GENERAL_TOPIC_TERMS = [

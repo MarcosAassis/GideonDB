@@ -1,4 +1,4 @@
-import type { AppSettings, AssistantContext, AssistantSqlSuggestion, ThemePreference } from "@gideondb/contracts";
+import type { AppSettings, AssistantContext, AssistantEditMode, AssistantEditRequest, AssistantSqlSuggestion, ThemePreference } from "@gideondb/contracts";
 import { getVersion } from "@tauri-apps/api/app";
 import { open } from "@tauri-apps/plugin-dialog";
 import { Bot, Database, Download, FileCode2, History, Monitor, Moon, PanelLeftClose, Settings, Sparkles, Star, Sun } from "lucide-react";
@@ -85,6 +85,8 @@ function Shell() {
   const [bootError, setBootError] = useState<string | null>(null);
   const [sidebar, setSidebar] = useState<Sidebar>("connections");
   const [assistantContext, setAssistantContext] = useState<AssistantContext | null>(null);
+  const [assistantFocusTabId, setAssistantFocusTabId] = useState<string | null>(null);
+  const [assistantEditRequest, setAssistantEditRequest] = useState<AssistantEditRequest | null>(null);
   const [connectionsOpen, setConnectionsOpen] = useState(true);
   const [cascadeNode, setCascadeNode] = useState<HTMLDivElement | null>(null);
   const [pendingSql, setPendingSql] = useState<PendingSql | null>(null);
@@ -298,6 +300,14 @@ function Shell() {
     setConnectionsOpen(true);
   }, [pushToast]);
 
+  const requestAssistantEdit = useCallback((suggestion: AssistantSqlSuggestion, mode: AssistantEditMode) => {
+    if (!suggestion.tabId) {
+      pushToast("error", "Essa sugestão não está vinculada a uma aba aberta.");
+      return;
+    }
+    setAssistantEditRequest({ suggestion, mode, token: Date.now() });
+  }, [pushToast]);
+
   async function closeNews(dismiss: boolean) {
     if (dismiss && appVersion) {
       try {
@@ -497,7 +507,12 @@ function Shell() {
           </header>
           {sidebar === "assistant" ? (
             <div className="panel-body">
-              <AssistantPanel context={assistantContext} onOpenInEditor={openAssistantSuggestion} />
+              <AssistantPanel
+                context={assistantContext}
+                onOpenInEditor={openAssistantSuggestion}
+                onApplySuggestion={requestAssistantEdit}
+                onDropTab={setAssistantFocusTabId}
+              />
             </div>
           ) : sidebar === "agent" ? (
             <div className="panel-body">
@@ -604,6 +619,11 @@ function Shell() {
             previousQueryShortcut={shortcutFor("previous-query", overrides)}
             closeQueryShortcut={shortcutFor("close-query", overrides)}
             onAssistantContext={setAssistantContext}
+            onAssistantTabDrop={setAssistantFocusTabId}
+            assistantFocusTabId={assistantFocusTabId}
+            onAssistantFocusConsumed={() => setAssistantFocusTabId(null)}
+            assistantEditRequest={assistantEditRequest}
+            onAssistantEditConsumed={() => setAssistantEditRequest(null)}
           />
         </div>
       </main>
